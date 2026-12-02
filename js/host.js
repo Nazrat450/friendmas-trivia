@@ -831,7 +831,8 @@ function revealFooter(q) {
 // ---------- music clips (uploaded audio or YouTube) ----------
 let clipAudio = null, clipYT = null, clipTimer = null, clipSeq = 0;
 const hasClip = q => !!(q && (q.audio || q.youtube));
-const listenFirst = q => !!(q && q.listenFirst && q.type !== 'slide' && hasClip(q));
+// Questions with music play it first by default; the editor can switch that off per question.
+const listenFirst = q => !!(q && q.listenFirst !== false && q.type !== 'slide' && hasClip(q));
 function clipHTML(q) { return hasClip(q) ? `<div id="clipBox" class="clip-box ${q.showVideo ? 'show' : ''}"></div>` : ''; }
 
 function stopClip() {
