@@ -397,9 +397,28 @@ function renderEdit() {
   const q = qById(sel);
   const idx = Q.questions.indexOf(q);
   const n = optionCount(q);
+  const musicHTML = q.type !== 'slide' ? `<div id="musicBox" class="${q.listenFirst ? 'music-box' : ''}"><label class="lbl">🎵 Music ${q.listenFirst ? '' : '(optional) '}— plays on the host screen</label>
+        <div class="row wrap">
+          <label class="btn btn-xs btn-white" style="cursor:pointer">🎵 Upload MP3<input type="file" accept="audio/*" id="audFile" hidden></label>
+          <input class="input" id="ytUrl" placeholder="…or paste a YouTube link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${esc(q.youtube || '')}">
+          ${q.audio ? `<span class="small-note" style="opacity:1;font-weight:700">✔ Audio uploaded</span>` : ''}
+          ${q.audio || q.youtube ? `<button class="btn btn-xs btn-white" id="clipTest">▶ Test</button><button class="btn btn-xs btn-red" id="clipDel">Remove</button>` : ''}
+        </div>
+        ${q.audio || q.youtube ? `<div class="row wrap" style="margin-top:8px">
+          <label class="small-note" style="opacity:1;font-weight:700">Start at <input class="input" data-time="clipStart" value="${esc(fmtTime(q.clipStart))}" placeholder="0:00" style="width:80px;padding:6px 8px;font-size:15px"></label>
+          <label class="small-note" style="opacity:1;font-weight:700">Play for <input class="input" data-time="clipLen" value="${esc(fmtTime(q.clipLen))}" placeholder="all" style="width:80px;padding:6px 8px;font-size:15px"></label>
+          <span class="small-note">e.g. 1:23, or seconds</span>
+          ${q.youtube ? `<label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="showVid" ${q.showVideo ? 'checked' : ''}> Show the video (otherwise audio only)</label>` : ''}
+        </div>
+        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer;margin-top:8px"><input type="checkbox" id="listenFirst" ${q.listenFirst ? 'checked' : ''}> Play the music first: the question only shows on the TV and phones once the clip has finished</label>` : ''}
+        ${q.listenFirst && !(q.audio || q.youtube) ? `<div class="small-note" style="opacity:1;font-weight:700;margin-top:6px">⬆️ Add a song: upload an MP3 (no ads) or paste a YouTube link</div>` : ''}
+        ${q.youtube ? `<div class="small-note" style="margin-top:6px">If YouTube puts an ad before the song, the game keeps it muted and hidden and starts the sound when the song begins (there may be a short silent wait). For no wait at all, upload an MP3, or use YouTube Premium or an ad blocker on the hosting computer.</div>` : ''}
+        <audio id="clipPlayer" hidden></audio>
+        <div id="ytPreview" class="yt-preview hidden"></div>
+      </div>` : '';
   el.innerHTML = `<div class="card" style="display:flex;flex-direction:column;gap:14px">
       <div class="row wrap">
-        <div class="type-pick">${['mc4', 'mc2', 'buzzer', 'type', 'slide'].map(t => `<button data-type="${t}" class="${q.type === t ? 'sel' : ''}">${TYPE_LABEL[t]}</button>`).join('')}</div>
+        <div class="type-pick">${['mc4', 'mc2', 'buzzer', 'type', 'slide'].map(t => `<button data-type="${t}" class="${q.type === t ? 'sel' : ''}">${TYPE_LABEL[t]}</button>`).join('')}<button id="musicBtn" class="music ${q.listenFirst ? 'sel' : ''}" title="Music question: the song plays first, then the question appears">🎵 Music</button></div>
         <div class="grow"></div>
         <button class="btn btn-xs btn-white" id="upBtn" ${idx === 0 ? 'disabled' : ''}>↑</button>
         <button class="btn btn-xs btn-white" id="downBtn" ${idx === Q.questions.length - 1 ? 'disabled' : ''}>↓</button>
@@ -408,6 +427,7 @@ function renderEdit() {
       </div>
       <div><label class="lbl">${q.type === 'slide' ? 'Slide title' : 'Question'}</label>
         <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
+      ${q.listenFirst ? musicHTML : ''}
       ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>` : ''}
       ${n ? `<div><label class="lbl">Answers — tick the correct one</label><div style="display:flex;flex-direction:column;gap:8px">
         ${q.options.slice(0, n).map((o, i) => `<div class="opt-edit">
@@ -432,25 +452,7 @@ function renderEdit() {
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
       <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
-      ${q.type !== 'slide' ? `<div><label class="lbl">🎵 Music ${q.listenFirst ? '' : '(optional) '}— plays on the host screen</label>
-        <div class="row wrap">
-          <label class="btn btn-xs btn-white" style="cursor:pointer">🎵 Upload MP3<input type="file" accept="audio/*" id="audFile" hidden></label>
-          <input class="input" id="ytUrl" placeholder="…or paste a YouTube link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${esc(q.youtube || '')}">
-          ${q.audio ? `<span class="small-note" style="opacity:1;font-weight:700">✔ Audio uploaded</span>` : ''}
-          ${q.audio || q.youtube ? `<button class="btn btn-xs btn-white" id="clipTest">▶ Test</button><button class="btn btn-xs btn-red" id="clipDel">Remove</button>` : ''}
-        </div>
-        ${q.audio || q.youtube ? `<div class="row wrap" style="margin-top:8px">
-          <label class="small-note" style="opacity:1;font-weight:700">Start at <input class="input" data-time="clipStart" value="${esc(fmtTime(q.clipStart))}" placeholder="0:00" style="width:80px;padding:6px 8px;font-size:15px"></label>
-          <label class="small-note" style="opacity:1;font-weight:700">Play for <input class="input" data-time="clipLen" value="${esc(fmtTime(q.clipLen))}" placeholder="all" style="width:80px;padding:6px 8px;font-size:15px"></label>
-          <span class="small-note">e.g. 1:23, or seconds</span>
-          ${q.youtube ? `<label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="showVid" ${q.showVideo ? 'checked' : ''}> Show the video (otherwise audio only)</label>` : ''}
-        </div>
-        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer;margin-top:8px"><input type="checkbox" id="listenFirst" ${q.listenFirst ? 'checked' : ''}> Play the music first: the question only shows on the TV and phones once the clip has finished</label>` : ''}
-        ${q.listenFirst && !(q.audio || q.youtube) ? `<div class="small-note" style="opacity:1;font-weight:700;margin-top:6px">⬆️ Add a song: upload an MP3 (no ads) or paste a YouTube link</div>` : ''}
-        ${q.youtube ? `<div class="small-note" style="margin-top:6px">YouTube can play ads before the song. MP3s never do, or use an ad blocker or YouTube Premium on the hosting computer. The clip still plays in full after any ad.</div>` : ''}
-        <audio id="clipPlayer" hidden></audio>
-        <div id="ytPreview" class="yt-preview hidden"></div>
-      </div>` : ''}
+      ${q.listenFirst ? '' : musicHTML}
       <div><label class="lbl">Picture (optional)</label>
         <div class="row wrap">
           <label class="btn btn-xs btn-white" style="cursor:pointer">🖼️ Upload<input type="file" accept="image/*" id="imgFile" hidden></label>
@@ -490,7 +492,19 @@ function renderEdit() {
     inp.oninput = () => { const v = parseTime(inp.value); inp.classList.toggle('bad', v === undefined); if (v !== undefined) { q[inp.dataset.time] = v; touch(); } };
     inp.onchange = () => { if (parseTime(inp.value) !== undefined) inp.value = fmtTime(q[inp.dataset.time]); };
   });
-  $('#listenFirst') && ($('#listenFirst').onchange = e => { q.listenFirst = e.target.checked; touch(); renderList(); });
+  $('#listenFirst') && ($('#listenFirst').onchange = e => { q.listenFirst = e.target.checked; rerender(); });
+  // Music button: works on top of any answer style (a slide becomes "Name the Song").
+  $('#musicBtn').onclick = () => {
+    if (q.listenFirst) { q.listenFirst = false; return rerender(); }
+    if (q.type === 'slide') {
+      const keep = { id: q.id, text: q.text, image: q.image, bg: q.bg };
+      Object.keys(q).forEach(k => delete q[k]);
+      Object.assign(q, newQuestion('type'), { category: 'song' }, keep);
+    }
+    q.listenFirst = true;
+    rerender();
+    $('#musicBox')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
   $('#qCat') && ($('#qCat').onchange = e => { q.category = e.target.value; rerender(); });
   $('#qLabel') && ($('#qLabel').oninput = e => { q.label = e.target.value; touch(); drawPreview(); });
   $('#audFile') && ($('#audFile').onchange = async e => {

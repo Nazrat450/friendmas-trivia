@@ -894,7 +894,7 @@ function playClip(onDone) {
   const yt = parseYouTube(q.youtube);
   if (!yt) return toast('That YouTube link looks wrong');
   start = start || yt.start;
-  const vars = { autoplay: 1, start, controls: q.showVideo ? 1 : 0, rel: 0, playsinline: 1 };
+  const vars = { autoplay: 1, mute: 1, start, controls: q.showVideo ? 1 : 0, rel: 0, playsinline: 1 };
   if (len) vars.end = start + len;
   box.innerHTML = '<div id="ytSlot"></div>';
   loadYouTubeAPI().then(YT => {
@@ -903,14 +903,24 @@ function playClip(onDone) {
     clipYT = new YT.Player('ytSlot', {
       videoId: yt.id, playerVars: vars,
       events: {
-        onReady: e => e.target.playVideo(),
+        onReady: e => { e.target.mute(); e.target.playVideo(); },
         onStateChange: e => { if (e.data === YT.PlayerState.ENDED) finish(); },
         onError: () => toast("That YouTube video won't play here. Press Show question to carry on", 6000),
       },
     });
-    if (len) clipTimer = setInterval(() => {
-      try { if (clipYT?.getCurrentTime?.() >= start + len) finish(); } catch {}
-    }, 250);
+    // The player starts muted (and hidden) and only turns the sound on once the song itself
+    // is playing from the start point, so an ad YouTube puts in front of it plays silently.
+    const began = Date.now();
+    let live = false;
+    const goLive = () => { live = true; try { clipYT.unMute(); clipYT.setVolume(100); } catch {} box.classList.add('live'); };
+    clipTimer = setInterval(() => {
+      try {
+        const t = clipYT?.getCurrentTime?.() ?? 0;
+        const playing = clipYT?.getPlayerState?.() === YT.PlayerState.PLAYING;
+        if (!live && ((playing && t >= start + 0.25) || Date.now() - began > 60000)) goLive();
+        if (len && live && t >= start + len) finish();
+      } catch {}
+    }, 200);
   }).catch(() => {
     // YouTube's player controls didn't load: plain embed, and time the clip ourselves.
     if (seq !== clipSeq) return;
