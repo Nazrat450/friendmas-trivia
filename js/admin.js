@@ -124,6 +124,21 @@ async function showList() {
 function newQuiz() {
   return { id: rid(10), title: 'New Trivia', bg: { kind: 'preset', value: 'party' }, time: DEFAULT_TIME, questions: [newQuestion('mc4')], createdAt: Date.now() };
 }
+// Clip times: stored as seconds, typed as "1:23" or "83".
+function parseTime(s) {
+  s = String(s ?? '').trim();
+  if (!s) return null;
+  const m = s.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return undefined;
+  return (Number(m[1]) || 0) * 60 + Number(m[2]);
+}
+function fmtTime(v) {
+  if (v === null || v === undefined || v === '') return '';
+  const n = Number(v) || 0;
+  const sec = Math.round((n % 60) * 10) / 10;
+  return `${Math.floor(n / 60)}:${sec < 10 ? '0' : ''}${sec}`;
+}
+
 function newQuestion(type) {
   const base = { id: rid(8), type, text: '', image: '', bg: null };
   if (type === 'mc4') return { ...base, options: ['', '', '', ''], correct: 0, time: Q?.time ?? DEFAULT_TIME, points: DEFAULT_POINTS, step: DEFAULT_STEP };
@@ -261,7 +276,7 @@ function renderList() {
       const label = q.type === 'slide' ? '—' : ++n;
       return `<div class="q-item ${sel === q.id ? 'sel' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
         <span class="num">${label}</span><span class="tt">${esc(q.text || (q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
-        <span class="type-badge ${q.type}">${q.audio || q.youtube ? '🎵' : ''}${{ mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
+        <span class="type-badge ${q.type}">${q.listenFirst ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${{ mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
       </div>`;
     }).join('')}</div>
     <div class="small-note" style="font-weight:700">Add:</div>
@@ -271,11 +286,12 @@ function renderList() {
       <button class="btn btn-xs btn-red" data-add="buzzer">＋ Buzzer</button>
       <button class="btn btn-xs btn-green" data-add="type">＋ Type Answer</button>
       <button class="btn btn-xs" data-add="slide" style="background:var(--orange)">＋ Slide</button>
+      <button class="btn btn-xs btn-pink" data-add="music">＋ 🎵 Music</button>
     </div>
     <div class="small-note">${Q.questions.filter(q => q.type !== 'slide').length} questions · drag to reorder</div>`;
   $$('[data-sel]', el).forEach(it => it.onclick = () => { sel = it.dataset.sel; renderList(); renderEdit(); });
   $$('[data-add]', el).forEach(b => b.onclick = () => {
-    const q = newQuestion(b.dataset.add);
+    const q = b.dataset.add === 'music' ? { ...newQuestion('type'), category: 'song', listenFirst: true } : newQuestion(b.dataset.add);
     const at = Q.questions.findIndex(x => x.id === sel);
     Q.questions.splice(at >= 0 ? at + 1 : Q.questions.length, 0, q);
     sel = q.id; touch(); renderList(); renderEdit();
@@ -416,19 +432,24 @@ function renderEdit() {
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
       <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
-      ${q.type !== 'slide' ? `<div><label class="lbl">🎵 Music clip (optional) — plays on the host screen</label>
+      ${q.type !== 'slide' ? `<div><label class="lbl">🎵 Music ${q.listenFirst ? '' : '(optional) '}— plays on the host screen</label>
         <div class="row wrap">
-          <label class="btn btn-xs btn-white" style="cursor:pointer">🎵 Upload audio<input type="file" accept="audio/*" id="audFile" hidden></label>
+          <label class="btn btn-xs btn-white" style="cursor:pointer">🎵 Upload MP3<input type="file" accept="audio/*" id="audFile" hidden></label>
           <input class="input" id="ytUrl" placeholder="…or paste a YouTube link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${esc(q.youtube || '')}">
           ${q.audio ? `<span class="small-note" style="opacity:1;font-weight:700">✔ Audio uploaded</span>` : ''}
           ${q.audio || q.youtube ? `<button class="btn btn-xs btn-white" id="clipTest">▶ Test</button><button class="btn btn-xs btn-red" id="clipDel">Remove</button>` : ''}
         </div>
         ${q.audio || q.youtube ? `<div class="row wrap" style="margin-top:8px">
-          <label class="small-note" style="opacity:1;font-weight:700">Start at (sec) <input class="input" type="number" min="0" data-num="clipStart" value="${esc(q.clipStart ?? '')}" style="width:90px;padding:6px 8px;font-size:15px"></label>
-          <label class="small-note" style="opacity:1;font-weight:700">Play for (sec, blank = all) <input class="input" type="number" min="0" data-num="clipLen" value="${esc(q.clipLen ?? '')}" style="width:90px;padding:6px 8px;font-size:15px"></label>
+          <label class="small-note" style="opacity:1;font-weight:700">Start at <input class="input" data-time="clipStart" value="${esc(fmtTime(q.clipStart))}" placeholder="0:00" style="width:80px;padding:6px 8px;font-size:15px"></label>
+          <label class="small-note" style="opacity:1;font-weight:700">Play for <input class="input" data-time="clipLen" value="${esc(fmtTime(q.clipLen))}" placeholder="all" style="width:80px;padding:6px 8px;font-size:15px"></label>
+          <span class="small-note">e.g. 1:23, or seconds</span>
           ${q.youtube ? `<label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="showVid" ${q.showVideo ? 'checked' : ''}> Show the video (otherwise audio only)</label>` : ''}
-        </div>` : ''}
+        </div>
+        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer;margin-top:8px"><input type="checkbox" id="listenFirst" ${q.listenFirst ? 'checked' : ''}> Play the music first: the question only shows on the TV and phones once the clip has finished</label>` : ''}
+        ${q.listenFirst && !(q.audio || q.youtube) ? `<div class="small-note" style="opacity:1;font-weight:700;margin-top:6px">⬆️ Add a song: upload an MP3 (no ads) or paste a YouTube link</div>` : ''}
+        ${q.youtube ? `<div class="small-note" style="margin-top:6px">YouTube can play ads before the song. MP3s never do, or use an ad blocker or YouTube Premium on the hosting computer. The clip still plays in full after any ad.</div>` : ''}
         <audio id="clipPlayer" hidden></audio>
+        <div id="ytPreview" class="yt-preview hidden"></div>
       </div>` : ''}
       <div><label class="lbl">Picture (optional)</label>
         <div class="row wrap">
@@ -453,7 +474,7 @@ function renderEdit() {
     }
     if ((t === 'buzzer' || t === 'type') && q.options) fresh.answer = q.options[Number(q.correct) || 0] || '';
     if ((t === 'buzzer' || t === 'type') && q.answer) fresh.answer = t === 'buzzer' ? String(q.answer).split('\n')[0] : q.answer;
-    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo });
+    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst });
     Object.keys(q).forEach(k => delete q[k]);
     Object.assign(q, fresh, keep);
     rerender();
@@ -465,12 +486,17 @@ function renderEdit() {
   $$('[data-cor]').forEach(r => r.onchange = () => { q.correct = +r.dataset.cor; touch(); drawPreview(); });
   $$('[data-fill]').forEach(b => b.onclick = () => { q.options = b.dataset.fill.split('|'); rerender(); });
   $$('[data-num]').forEach(inp => inp.oninput = () => { const v = inp.value === '' ? null : Number(inp.value); q[inp.dataset.num] = v; touch(); });
+  $$('[data-time]').forEach(inp => {
+    inp.oninput = () => { const v = parseTime(inp.value); inp.classList.toggle('bad', v === undefined); if (v !== undefined) { q[inp.dataset.time] = v; touch(); } };
+    inp.onchange = () => { if (parseTime(inp.value) !== undefined) inp.value = fmtTime(q[inp.dataset.time]); };
+  });
+  $('#listenFirst') && ($('#listenFirst').onchange = e => { q.listenFirst = e.target.checked; touch(); renderList(); });
   $('#qCat') && ($('#qCat').onchange = e => { q.category = e.target.value; rerender(); });
   $('#qLabel') && ($('#qLabel').oninput = e => { q.label = e.target.value; touch(); drawPreview(); });
   $('#audFile') && ($('#audFile').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
-    if (f.size > 8e6) return toast('That audio file is over 8 MB — trim it to a short clip first', 5000);
+    if (f.size > 20e6) return toast('That audio file is over 20 MB. Try a smaller MP3 or trim it first', 5000);
     const bytes = new Uint8Array(await f.arrayBuffer());
     const ref = store.newMediaRef(f.type || 'audio/mpeg');
     pending.set(ref, bytes);
@@ -489,6 +515,7 @@ function renderEdit() {
   });
   $('#showVid') && ($('#showVid').onchange = e => { q.showVideo = e.target.checked; touch(); });
   $('#clipDel') && ($('#clipDel').onclick = () => { q.audio = ''; q.youtube = ''; rerender(); });
+  // Test plays exactly the clip the game will play (from the start point, for the length).
   $('#clipTest') && ($('#clipTest').onclick = async () => {
     const start = Number(q.clipStart) || 0, len = Number(q.clipLen) || 0;
     if (q.audio) {
@@ -499,7 +526,14 @@ function renderEdit() {
       if (len) setTimeout(() => a.pause(), len * 1000 + 600);
     } else {
       const yt = parseYouTube(q.youtube);
-      if (yt) window.open(`https://www.youtube.com/watch?v=${yt.id}&t=${start || yt.start}s`, '_blank');
+      const box = $('#ytPreview');
+      if (!yt || !box) return;
+      if (!box.classList.contains('hidden')) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+      const from = start || yt.start;
+      const params = new URLSearchParams({ autoplay: 1, start: from, rel: 0, playsinline: 1 });
+      if (len) params.set('end', from + len);
+      box.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(yt.id)}?${params}" allow="autoplay; encrypted-media" title="Clip preview"></iframe>`;
+      box.classList.remove('hidden');
     }
   });
   $('#imgFile').onchange = async e => { const ref = await upload(e.target.files[0], 1600); if (ref) { q.image = ref; rerender(); } };

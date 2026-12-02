@@ -552,3 +552,14 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
   .slots { grid-template-columns: repeat(3, 1fr); }
   .admin-top { flex-wrap: wrap; }
 }
+
+/* Music-first questions: shown while the song plays */
+.listen-notes { display: flex; gap: 2vw; justify-content: center; font-size: clamp(48px, 8vw, 140px); color: #fff; text-shadow: 0 6px 0 var(--ink); line-height: 1; }
+.listen-notes span { display: inline-block; animation: note-bob 1.2s ease-in-out infinite; }
+.listen-notes span:nth-child(2) { animation-delay: .2s; }
+.listen-notes span:nth-child(3) { animation-delay: .4s; }
+@keyframes note-bob { 0%, 100% { transform: translateY(0) rotate(-8deg); } 50% { transform: translateY(-18%) rotate(8deg); } }
+.phone .listen-notes { font-size: 72px; margin-top: 4vh; }
+.yt-preview { margin-top: 10px; width: min(100%, 420px); aspect-ratio: 16 / 9; border: 4px solid var(--ink); border-radius: 12px; overflow: hidden; }
+.yt-preview iframe { width: 100%; height: 100%; border: 0; }
+.input.bad { border-color: var(--red, #e5484d); }

@@ -197,7 +197,7 @@ function publicState(pid) {
   const q = cur();
   const s = {
     code: G.code, title: G.title, phase: G.phase, qi: G.qi,
-    qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(),
+    qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(), listenLabel: G.phase === 'listen' && q ? tagLabel(q) : null,
     players: playerList().map(p => ({ pid: p.pid, name: p.name, creature: p.creature, sound: p.sound, score: p.score, delta: p.delta || 0, connected: p.connected })),
     joined: !!G.players[pid], full: playerList().length >= MAX_PLAYERS,
   };
@@ -289,6 +289,7 @@ function primary() {
       changed();
       break;
     case 'intro': startQuestion(0); break;
+    case 'listen': beginQuestion(); break;
     case 'question':
       if (q.type === 'slide') advance();
       else if (optionCount(q)) revealMC();
@@ -313,17 +314,29 @@ function startQuestion(i) {
   clearTimeout(buzzTimer); buzzTimer = null;
   stopSound();
   const time = q.type === 'slide' ? 0 : num(q.time, q.type === 'buzzer' ? 0 : DEFAULT_TIME);
+  const listen = listenFirst(q);
   G.qi = i;
-  G.phase = 'question';
+  G.phase = listen ? 'listen' : 'question';
   G.reveal = null;
   G.q = {
     key: `q${i}-${Date.now().toString(36)}`, startedAt: Date.now(),
-    endsAt: time > 0 ? Date.now() + time * 1000 : 0, time,
+    endsAt: time > 0 && !listen ? Date.now() + time * 1000 : 0, time,
     answers: {}, buzz: { queue: [], locked: [], current: null, resolved: null },
   };
   playerList().forEach(p => p.delta = 0);
   lastTickSec = -1;
-  if (q.type !== 'slide') sfx('whoosh');
+  if (q.type !== 'slide' && !listen) sfx('whoosh');
+  changed();
+}
+
+// Music-first questions: the clip plays with the question hidden, then this shows it
+// (when the clip ends, or when the host skips ahead) and starts the timer.
+function beginQuestion() {
+  if (G?.phase !== 'listen' || !G.q) return;
+  G.phase = 'question';
+  G.q.startedAt = Date.now();
+  G.q.endsAt = G.q.time > 0 ? Date.now() + G.q.time * 1000 : 0;
+  sfx('whoosh');
   changed();
 }
 
@@ -549,7 +562,7 @@ function onKey(e) {
     if (e.key === 'a' || e.key === 'A') showBuzzAnswer();
   }
   if (e.key === 'p' || e.key === 'P') showPeek(true);
-  if (e.key === 'r' || e.key === 'R') playClip();
+  if (e.key === 'r' || e.key === 'R') replayClip();
 }
 document.addEventListener('keyup', e => { if (e.key === 'p' || e.key === 'P') showPeek(false); });
 
@@ -635,7 +648,7 @@ function render() {
 
 function barHTML() {
   const q = cur();
-  const showQ = q && q.type !== 'slide' && ['question', 'reveal'].includes(G.phase);
+  const showQ = q && q.type !== 'slide' && ['listen', 'question', 'reveal'].includes(G.phase);
   return `<div class="host-bar">
     <div class="code-chip">${esc(prettyURL(joinBase()))} · <b>${esc(G.code)}</b></div>
     <span id="netState" style="opacity:.85">${netLabel()}</span>
@@ -660,7 +673,7 @@ function wireCommon() {
 function renderScreen() {
   const q = cur();
   stopClip();
-  const bg = (['question', 'reveal'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
+  const bg = (['listen', 'question', 'reveal'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
   applyBg(bgEl, bg);
   const ph = G.phase;
   let main = '', ctrl = '';
@@ -700,13 +713,22 @@ function renderScreen() {
     clearTimeout(introTimer);
     introTimer = setTimeout(() => { if (G?.phase === 'intro') startQuestion(0); }, 4000);
     sfx('fanfare');
+  } else if (ph === 'listen') {
+    main = `<div class="stage listen-stage">
+      <div class="q-type-tag pop-in">🎵 ${esc(tagLabel(q))}</div>
+      <div class="listen-notes pop-in"><span>♪</span><span>♫</span><span>♪</span></div>
+      <h1 class="display splash-title pop-in">Listen closely…</h1>
+      <div class="splash-sub slide-up">The question appears when the music stops</div>
+      ${clipHTML(q)}
+    </div>`;
+    ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Start the clip again (R)">🔁 Replay</button><button class="btn btn-sm btn-green" data-act="next">Show question ▶</button>`;
   } else if (ph === 'question' || ph === 'reveal') {
     main = questionScreen(q);
     if (q.type === 'slide') ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
     else if (ph === 'question' && q.type === 'buzzer') ctrl = `<span id="judgeCtl"></span>`;
     else if (ph === 'question') ctrl = `<span class="kbd">P = peek answer${hasClip(q) ? ' · R = replay clip' : ''}</span><button class="btn btn-sm btn-white" data-act="next">Reveal now</button>`;
     else ctrl = `<button class="btn btn-sm btn-green" data-act="next">${G.settings.showScores ? 'Scores ▶' : 'Next ▶'}</button>`;
-    if (hasClip(q)) ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Play the clip again (R)">🎵 Play clip</button>` + ctrl;
+    if (hasClip(q)) ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Play the clip again (R)">🔁 Replay music</button>` + ctrl;
   } else if (ph === 'scores') {
     main = `<div class="stage"><h1 class="display splash-title" style="font-size:clamp(40px,4.5vw,90px)">Scoreboard</h1><div class="board ${playerList().length > 10 ? 'two-col' : ''}" id="board"></div></div>`;
     ctrl = `<button class="btn btn-sm btn-green" data-act="next">${G.qi + 1 < quiz.questions.length ? 'Next Question ▶' : 'Final Results ▶'}</button>`;
@@ -725,9 +747,14 @@ function renderScreen() {
     fillQuizSelect();
   }
   if (ph === 'scores') animateBoard();
+  if (ph === 'listen') {
+    $('#clipBtn').onclick = replayClip;
+    if (hasClip(q)) playClip(beginQuestion);
+    else beginQuestion();
+  }
   if ((ph === 'question' || ph === 'reveal') && hasClip(q)) {
-    $('#clipBtn').onclick = playClip;
-    if (ph === 'question') playClip();
+    $('#clipBtn').onclick = replayClip;
+    if (ph === 'question' && !listenFirst(q)) playClip();
   }
   $$('[data-toggle]').forEach(c => c.onclick = () => toggleTyped(c.dataset.toggle));
   if (ph === 'final') {
@@ -802,38 +829,94 @@ function revealFooter(q) {
 }
 
 // ---------- music clips (uploaded audio or YouTube) ----------
-let clipAudio = null, clipTimer = null;
+let clipAudio = null, clipYT = null, clipTimer = null, clipSeq = 0;
 const hasClip = q => !!(q && (q.audio || q.youtube));
+const listenFirst = q => !!(q && q.listenFirst && q.type !== 'slide' && hasClip(q));
 function clipHTML(q) { return hasClip(q) ? `<div id="clipBox" class="clip-box ${q.showVideo ? 'show' : ''}"></div>` : ''; }
 
 function stopClip() {
+  clipSeq++;
   if (clipAudio) { clipAudio.pause(); clipAudio = null; }
-  clearTimeout(clipTimer);
+  if (clipYT) { try { clipYT.destroy(); } catch {} clipYT = null; }
+  clearInterval(clipTimer);
   const box = $('#clipBox');
   if (box) box.innerHTML = '';
 }
 
-function playClip() {
+// Host's replay button / R key. While the song is playing first, the question then
+// appears when the replayed clip ends.
+function replayClip() { playClip(G?.phase === 'listen' ? beginQuestion : null); }
+
+let ytReady = null;
+function loadYouTubeAPI() {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  return ytReady ||= new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { ytReady = null; reject(new Error('YouTube did not load')); };
+    document.head.appendChild(s);
+    setTimeout(() => reject(new Error('YouTube did not load')), 10000);
+  });
+}
+
+// Plays the current question's clip from its start point for its length, and runs onDone
+// once it finishes. The end is judged by the song's own position, so a slow load or a
+// YouTube ad before it doesn't cut the clip short or bring the question in early.
+function playClip(onDone) {
   const q = cur();
   const box = $('#clipBox');
   if (!hasClip(q) || !box) return;
   stopClip();
+  const seq = clipSeq;
   const len = Number(q.clipLen) || 0;
   let start = Number(q.clipStart) || 0;
+  let finished = false;
+  const finish = () => {
+    if (finished || seq !== clipSeq) return;
+    finished = true;
+    clearInterval(clipTimer);
+    if (clipAudio) clipAudio.pause();
+    try { clipYT?.pauseVideo(); } catch {}
+    onDone?.();
+  };
+
   if (q.audio) {
     const a = new Audio(q.audio);
     clipAudio = a;
-    a.addEventListener('loadedmetadata', () => { if (start) a.currentTime = start; a.play().catch(() => toast('Press R or 🎵 to play the clip')); }, { once: true });
+    a.addEventListener('loadedmetadata', () => { if (start) a.currentTime = start; a.play().catch(() => toast('Press R or 🔁 to play the clip')); }, { once: true });
+    if (len) a.addEventListener('timeupdate', () => { if (a.currentTime >= start + len) finish(); });
+    a.addEventListener('ended', finish);
     a.load();
-    if (len) clipTimer = setTimeout(() => { if (clipAudio === a) a.pause(); }, len * 1000 + 600);
-  } else {
-    const yt = parseYouTube(q.youtube);
-    if (!yt) return toast('That YouTube link looks wrong');
-    start = start || yt.start;
-    const params = new URLSearchParams({ autoplay: 1, start, controls: q.showVideo ? 1 : 0, rel: 0, playsinline: 1 });
-    if (len) params.set('end', start + len);
-    box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt.id)}?${params}" allow="autoplay; encrypted-media" title="Music clip"></iframe>`;
+    return;
   }
+  const yt = parseYouTube(q.youtube);
+  if (!yt) return toast('That YouTube link looks wrong');
+  start = start || yt.start;
+  const vars = { autoplay: 1, start, controls: q.showVideo ? 1 : 0, rel: 0, playsinline: 1 };
+  if (len) vars.end = start + len;
+  box.innerHTML = '<div id="ytSlot"></div>';
+  loadYouTubeAPI().then(YT => {
+    if (seq !== clipSeq) return;
+    // youtube.com rather than youtube-nocookie so a YouTube Premium sign-in on this computer removes ads.
+    clipYT = new YT.Player('ytSlot', {
+      videoId: yt.id, playerVars: vars,
+      events: {
+        onReady: e => e.target.playVideo(),
+        onStateChange: e => { if (e.data === YT.PlayerState.ENDED) finish(); },
+        onError: () => toast("That YouTube video won't play here. Press Show question to carry on", 6000),
+      },
+    });
+    if (len) clipTimer = setInterval(() => {
+      try { if (clipYT?.getCurrentTime?.() >= start + len) finish(); } catch {}
+    }, 250);
+  }).catch(() => {
+    // YouTube's player controls didn't load: plain embed, and time the clip ourselves.
+    if (seq !== clipSeq) return;
+    box.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(yt.id)}?${new URLSearchParams(vars)}" allow="autoplay; encrypted-media" title="Music clip"></iframe>`;
+    if (len) clipTimer = setTimeout(finish, len * 1000 + 3000);
+  });
 }
 
 function finalScreen() {

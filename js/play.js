@@ -244,6 +244,15 @@ function gameView() {
   }
   if (ph === 'intro') return { sig: 'intro', html: `${cr('happy')}<h2 class="display status-title">Get ready!</h2><p class="status-sub">${esc(S.title)}</p>` };
 
+  if (ph === 'listen') {
+    return {
+      sig: 'listen' + S.qi,
+      html: `<div class="listen-notes"><span>♪</span><span>♫</span><span>♪</span></div>
+        <h2 class="display status-title">Listen closely!</h2>
+        <p class="status-sub">${esc(S.listenLabel || 'Music round')} · question ${S.qnum} of ${S.qtotal}<br>It shows up here when the music stops</p>`
+    };
+  }
+
   if (ph === 'question' && S.q) {
     const q = S.q;
     if (q.type === 'slide') return { sig: 'slide' + q.key, html: `${cr('')}<h2 class="display status-title">👀 Eyes on the big screen!</h2>` };
