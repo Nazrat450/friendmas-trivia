@@ -23,6 +23,8 @@ export const DEFAULT_POINTS = 100;
 export const DEFAULT_STEP = 10;
 export const DEFAULT_TIME = 20;
 
-// Peer IDs on the public PeerJS broker are namespaced with this prefix.
+// Live games go through this room server (room-server/, a Cloudflare Worker).
+export const ROOM_SERVER = 'wss://friendmas-trivia-rooms.nazrat450.workers.dev';
+// Room IDs on the room server are namespaced with this prefix.
 export const PEER_PREFIX = 'friendmas-trivia-v1-';
 export const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';

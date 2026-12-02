@@ -1,4 +1,5 @@
 import { MAX_PLAYERS, PEER_PREFIX, DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, NAME_MAX } from './config.js';
+import { Peer } from './net.js';
 import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confetti, ordinal, syncChildren, renderLogin, keepAwake, answerMatches } from './util.js';
 import * as store from './store.js';
 import { creatureSVG, COLORS } from './creature.js';

@@ -1,4 +1,5 @@
 import { PEER_PREFIX, NAME_MAX } from './config.js';
+import { Peer } from './net.js';
 import { $, $$, esc, toast, rid, ordinal, keepAwake } from './util.js';
 import { creatureSVG, randomCreature } from './creature.js';
 import { loadSounds, playSound, primeSound } from './sounds.js';
