@@ -86,7 +86,7 @@ export function sfx(name) {
     switch (name) {
       case 'tick': tone(1200, 0, .05, 'square', .05); break;
       case 'join': tone(660, 0, .08, 'triangle', .15); tone(990, .08, .12, 'triangle', .15); break;
-      case 'whoosh': tone(300, 0, .3, 'sawtooth', .05, 900); break;
+      case 'whoosh': tone(784, 0, .16, 'sine', .14); tone(1175, .1, .4, 'sine', .12); break; // new question: soft two-note chime
       case 'reveal': tone(523, 0, .1, 'triangle', .18); tone(659, .1, .1, 'triangle', .18); tone(784, .2, .25, 'triangle', .18); break;
       case 'timeup': tone(440, 0, .18, 'square', .1); tone(330, .2, .35, 'square', .1); break;
       case 'correct': tone(784, 0, .1, 'triangle', .2); tone(1046, .1, .3, 'triangle', .2); break;

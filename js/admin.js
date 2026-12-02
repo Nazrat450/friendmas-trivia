@@ -2,6 +2,7 @@ import { DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, GITHUB_REPO } from './confi
 import { $, $$, esc, toast, rid, renderLogin, compressImage, applyBg, bgSwatchStyle, PRESETS, download } from './util.js';
 import * as store from './store.js';
 import { stageHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
+import { ClipPlayer } from './yt.js';
 
 const app = $('#app');
 
@@ -124,6 +125,49 @@ async function showList() {
 function newQuiz() {
   return { id: rid(10), title: 'New Trivia', bg: { kind: 'preset', value: 'party' }, time: DEFAULT_TIME, questions: [newQuestion('mc4')], createdAt: Date.now() };
 }
+// ---------- bonus question (any question type except slides) ----------
+// Players who answer the question in time get the bonus on their phone, on the same countdown;
+// in a buzzer round it goes to whoever gets it right. Each correct bonus is worth a flat score.
+const BONUS_TYPES = { mc4: '4 choices', mc2: '2 choices', type: 'Type the answer' };
+function bonusHTML(q) {
+  const b = q.bonus;
+  if (!b) return `<div class="bonus-box off"><label class="lbl">🎁 Bonus question (optional)</label>
+    <div class="row wrap"><button class="btn btn-xs btn-white" id="addBonus">＋ Add a bonus question</button>
+    <span class="small-note">${q.type === 'buzzer' ? 'Whoever gets this right gets a bonus question on their phone.' : 'Anyone who answers in time gets an extra question on their phone, on the same countdown.'}</span></div></div>`;
+  const n = optionCount(b);
+  return `<div class="bonus-box"><div class="row wrap"><label class="lbl" style="margin:0">🎁 Bonus question</label><div class="grow"></div>
+      <select class="input" id="bonusType" style="width:auto;font-size:14px;padding:6px 10px">${Object.entries(BONUS_TYPES).map(([k, v]) => `<option value="${k}" ${b.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <label class="small-note" style="opacity:1;font-weight:700">Points <input class="input" type="number" min="0" id="bonusPts" value="${esc(b.points ?? 50)}" style="width:80px;padding:6px 8px;font-size:15px"></label>
+      ${q.type === 'buzzer' ? `<label class="small-note" style="opacity:1;font-weight:700">Seconds <input class="input" type="number" min="5" max="120" id="bonusTime" value="${esc(b.time ?? 15)}" style="width:70px;padding:6px 8px;font-size:15px"></label>` : ''}
+      <button class="btn btn-xs btn-red" id="delBonus">Remove</button></div>
+    <textarea class="input" id="bonusText" rows="2" placeholder="The bonus question…">${esc(b.text || '')}</textarea>
+    ${n ? `<div style="display:flex;flex-direction:column;gap:6px">${(b.options || []).slice(0, n).map((o, i) => `<div class="opt-edit">
+        <span class="sw o${i}">${SHAPES[i]}</span>
+        <input class="input" data-bopt="${i}" value="${esc(o)}" placeholder="Answer ${'ABCD'[i]}">
+        <label class="cor"><input type="radio" name="bcor" data-bcor="${i}" ${Number(b.correct) === i ? 'checked' : ''}> Correct</label></div>`).join('')}</div>`
+      : `<textarea class="input" id="bonusAnswer" rows="2" placeholder="The correct answer (alternatives on new lines)">${esc(b.answer || '')}</textarea>`}
+    <div class="small-note">${q.type === 'buzzer' ? 'Whoever gets the buzzer question right gets this on their phone.' : 'Shows on a player’s phone as soon as they answer, on the same countdown.'} Points are added to their score at the end of the round.</div>
+  </div>`;
+}
+function wireBonus(q, rerender) {
+  $('#addBonus') && ($('#addBonus').onclick = () => { q.bonus = { type: 'mc4', text: '', options: ['', '', '', ''], correct: 0, answer: '', points: 50 }; rerender(); setTimeout(() => $('#bonusText')?.focus(), 30); });
+  if (!q.bonus) return;
+  const b = q.bonus;
+  $('#delBonus').onclick = () => { delete q.bonus; rerender(); };
+  $('#bonusType').onchange = e => {
+    b.type = e.target.value;
+    const n = optionCount(b);
+    if (n) { b.options = [...(b.options || []), '', '', '', ''].slice(0, n); b.correct = Math.min(Number(b.correct) || 0, n - 1); }
+    rerender();
+  };
+  $('#bonusText').oninput = e => { b.text = e.target.value; touch(); };
+  $('#bonusPts').oninput = e => { b.points = e.target.value === '' ? null : Number(e.target.value); touch(); };
+  $('#bonusTime') && ($('#bonusTime').oninput = e => { b.time = e.target.value === '' ? null : Number(e.target.value); touch(); });
+  $('#bonusAnswer') && ($('#bonusAnswer').oninput = e => { b.answer = e.target.value; touch(); });
+  $$('[data-bopt]').forEach(inp => inp.oninput = () => { b.options[+inp.dataset.bopt] = inp.value; touch(); });
+  $$('[data-bcor]').forEach(r => r.onchange = () => { b.correct = +r.dataset.bcor; touch(); });
+}
+
 // A question with music plays it before showing the question, unless that was switched off.
 const musicOn = q => q.type !== 'slide' && (q.listenFirst === true || (!!(q.audio || q.youtube) && q.listenFirst !== false));
 
@@ -276,10 +320,10 @@ function renderList() {
   el.innerHTML = `
     <div class="q-item ${sel === 'settings' ? 'sel' : ''}" data-sel="settings">⚙️ <span class="tt">${esc(Q.title || 'Untitled')}</span></div>
     <div class="items" id="items">${Q.questions.map((q, i) => {
-      const label = q.type === 'slide' ? '—' : ++n;
-      return `<div class="q-item ${sel === q.id ? 'sel' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
-        <span class="num">${label}</span><span class="tt">${esc(q.text || (q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
-        <span class="type-badge ${q.type}">${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${{ mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
+      const label = q.round ? '🏁' : q.type === 'slide' ? '—' : ++n;
+      return `<div class="q-item ${sel === q.id ? 'sel' : ''} ${q.round ? 'round-item' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
+        <span class="num">${label}</span><span class="tt">${esc(q.text || (q.round ? 'New round' : q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
+        <span class="type-badge ${q.type}">${q.bonus ? '🎁' : ''}${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${q.round ? 'ROUND' : { mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
       </div>`;
     }).join('')}</div>
     <div class="small-note" style="font-weight:700">Add:</div>
@@ -289,12 +333,16 @@ function renderList() {
       <button class="btn btn-xs btn-red" data-add="buzzer">＋ Buzzer</button>
       <button class="btn btn-xs btn-green" data-add="type">＋ Type Answer</button>
       <button class="btn btn-xs" data-add="slide" style="background:var(--orange)">＋ Slide</button>
+      <button class="btn btn-xs btn-white" data-add="round" title="A round title screen. Scores are only shown at the end of each round">＋ 🏁 Round</button>
       <button class="btn btn-xs btn-pink" data-add="music">＋ 🎵 Music</button>
     </div>
     <div class="small-note">${Q.questions.filter(q => q.type !== 'slide').length} questions · drag to reorder</div>`;
   $$('[data-sel]', el).forEach(it => it.onclick = () => { sel = it.dataset.sel; renderList(); renderEdit(); });
   $$('[data-add]', el).forEach(b => b.onclick = () => {
-    const q = b.dataset.add === 'music' ? { ...newQuestion('type'), category: 'song', listenFirst: true } : newQuestion(b.dataset.add);
+    const kind = b.dataset.add;
+    const q = kind === 'music' ? { ...newQuestion('type'), category: 'song', listenFirst: true }
+      : kind === 'round' ? { ...newQuestion('slide'), round: true, text: `Round ${Q.questions.filter(x => x.round).length + 1}` }
+      : newQuestion(kind);
     const at = Q.questions.findIndex(x => x.id === sel);
     Q.questions.splice(at >= 0 ? at + 1 : Q.questions.length, 0, q);
     sel = q.id; touch(); renderList(); renderEdit();
@@ -417,7 +465,7 @@ function renderEdit() {
         ${musicOn(q) && !(q.audio || q.youtube) ? `<div class="small-note" style="opacity:1;font-weight:700;margin-top:6px">⬆️ Add a song: upload an MP3 (no ads) or paste a YouTube link</div>` : ''}
         ${q.youtube ? `<div class="small-note" style="margin-top:6px">If YouTube puts an ad before the song, the game keeps it muted and hidden and starts the sound when the song begins (there may be a short silent wait). For no wait at all, upload an MP3, or use YouTube Premium or an ad blocker on the hosting computer.</div>` : ''}
         <audio id="clipPlayer" hidden></audio>
-        <div id="ytPreview" class="yt-preview hidden"></div>
+        <div id="ytPreview" class="yt-preview hidden"></div><div id="ytNote" class="small-note" style="opacity:1;font-weight:700"></div>
       </div>` : '';
   el.innerHTML = `<div class="card" style="display:flex;flex-direction:column;gap:14px">
       <div class="row wrap">
@@ -428,10 +476,11 @@ function renderEdit() {
         <button class="btn btn-xs btn-white" id="dupBtn">Duplicate</button>
         <button class="btn btn-xs btn-red" id="delBtn">Delete</button>
       </div>
-      <div><label class="lbl">${q.type === 'slide' ? 'Slide title' : 'Question'}</label>
+      <div><label class="lbl">${q.round ? 'Round title' : q.type === 'slide' ? 'Slide title' : 'Question'}</label>
         <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
       ${musicOn(q) ? musicHTML : ''}
-      ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>` : ''}
+      ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>
+        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="isRound" ${q.round ? 'checked' : ''}> 🏁 This starts a new round. Scores and who was fastest are only shown at the end of each round (and at the end of the game).</label>` : ''}
       ${n ? `<div><label class="lbl">Answers — tick the correct one</label><div style="display:flex;flex-direction:column;gap:8px">
         ${q.options.slice(0, n).map((o, i) => `<div class="opt-edit">
           <span class="sw o${i}">${SHAPES[i]}</span>
@@ -455,6 +504,7 @@ function renderEdit() {
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
       <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
+      ${q.type !== 'slide' ? bonusHTML(q) : ''}
       ${musicOn(q) ? '' : musicHTML}
       <div><label class="lbl">Picture (optional)</label>
         <div class="row wrap">
@@ -479,7 +529,7 @@ function renderEdit() {
     }
     if ((t === 'buzzer' || t === 'type') && q.options) fresh.answer = q.options[Number(q.correct) || 0] || '';
     if ((t === 'buzzer' || t === 'type') && q.answer) fresh.answer = t === 'buzzer' ? String(q.answer).split('\n')[0] : q.answer;
-    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst });
+    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst, bonus: q.bonus });
     Object.keys(q).forEach(k => delete q[k]);
     Object.assign(q, fresh, keep);
     rerender();
@@ -495,6 +545,8 @@ function renderEdit() {
     inp.oninput = () => { const v = parseTime(inp.value); inp.classList.toggle('bad', v === undefined); if (v !== undefined) { q[inp.dataset.time] = v; touch(); } };
     inp.onchange = () => { if (parseTime(inp.value) !== undefined) inp.value = fmtTime(q[inp.dataset.time]); };
   });
+  $('#isRound') && ($('#isRound').onchange = e => { q.round = e.target.checked; rerender(); });
+  wireBonus(q, rerender);
   $('#listenFirst') && ($('#listenFirst').onchange = e => { q.listenFirst = e.target.checked; rerender(); });
   // Music button: works on top of any answer style (a slide becomes "Name the Song").
   $('#musicBtn').onclick = () => {
@@ -542,15 +594,26 @@ function renderEdit() {
       a.onloadedmetadata = () => { a.currentTime = start; a.play(); };
       if (len) setTimeout(() => a.pause(), len * 1000 + 600);
     } else {
+      // Same player as the game: any ad plays muted and hidden, then the clip plays.
       const yt = parseYouTube(q.youtube);
-      const box = $('#ytPreview');
+      const box = $('#ytPreview'), note = $('#ytNote');
       if (!yt || !box) return;
-      if (!box.classList.contains('hidden')) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+      clearInterval(box._timer);
+      box._cp?.destroy(); box._cp = null;
+      if (!box.classList.contains('hidden')) { box.classList.add('hidden'); note.textContent = ''; return; }
       const from = start || yt.start;
-      const params = new URLSearchParams({ autoplay: 1, start: from, rel: 0, playsinline: 1 });
-      if (len) params.set('end', from + len);
-      box.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(yt.id)}?${params}" allow="autoplay; encrypted-media" title="Clip preview"></iframe>`;
       box.classList.remove('hidden');
+      const cp = box._cp = new ClipPlayer(box, { id: yt.id, start: from, controls: true });
+      note.textContent = 'Loading…';
+      const waiting = setTimeout(() => { if (box._cp === cp && !cp.ready) note.textContent = '⏳ YouTube is playing an ad first (muted and hidden). The clip plays as soon as it ends. In the game the ads play during the lobby instead.'; }, 2500);
+      cp.onlive = () => {
+        clearTimeout(waiting);
+        cp.el.classList.add('shown');
+        note.textContent = `▶ Playing from ${fmtTime(from)}${len ? ` for ${fmtTime(len)}` : ''}`;
+        box._timer = setInterval(() => { if (len && cp.time() >= from + len) { clearInterval(box._timer); cp.pause(); note.textContent = '✔ That is the clip the game will play'; } }, 200);
+      };
+      cp.onerror = () => { clearTimeout(waiting); note.textContent = "✖ This video can't be played on other websites. Pick another upload of the song."; };
+      cp.play();
     }
   });
   $('#imgFile').onchange = async e => { const ref = await upload(e.target.files[0], 1600); if (ref) { q.image = ref; rerender(); } };

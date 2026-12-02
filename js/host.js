@@ -2,9 +2,11 @@ import { MAX_PLAYERS, PEER_PREFIX, DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, N
 import { Peer } from './net.js';
 import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confetti, ordinal, syncChildren, renderLogin, keepAwake, answerMatches } from './util.js';
 import * as store from './store.js';
-import { creatureSVG, COLORS } from './creature.js';
+import { COLORS } from './creature.js';
 import { loadSounds, soundById, playSound, stopSound, preloadAll, sfx, unlockAudio, setMuted, isMuted } from './sounds.js';
 import { stageHTML, optionCount, acceptedAnswers, tagLabel, parseYouTube } from './stage.js';
+import { ClipPlayer } from './yt.js';
+import { avatarHTML } from './avatar.js';
 
 const app = $('#app');
 const bgEl = $('#bg');
@@ -204,7 +206,7 @@ function publicState(pid) {
   if (q && G.q && (G.phase === 'question' || G.phase === 'reveal')) {
     s.q = {
       key: G.q.key, type: q.type, text: q.text || '', options: (q.options || []).slice(0, optionCount(q)),
-      label: tagLabel(q), category: q.category || null,
+      label: tagLabel(q), category: q.category || null, round: !!q.round,
       remaining: G.q.endsAt ? Math.max(0, G.q.endsAt - Date.now()) : null,
     };
     const a = G.q.answers[pid];
@@ -214,8 +216,20 @@ function publicState(pid) {
       s.buzz = { current: b.current, queue: b.queue.map(x => x.pid), locked: b.locked, resolved: b.resolved };
     }
   }
+  const bq = bonusOf(q);
+  if (bq && G.q && ((G.phase === 'question' && q.type !== 'buzzer' && G.q.answers[pid]) || (G.phase === 'bonus' && G.q.bonusFor === pid))) {
+    s.bonus = {
+      key: G.q.key, type: bq.type, text: bq.text, options: (bq.options || []).slice(0, optionCount(bq)), points: num(bq.points, 50),
+      remaining: G.phase === 'bonus' ? Math.max(0, G.q.bonusEnds - Date.now()) : null,
+    };
+    const ba = G.q.bonus?.[pid];
+    s.myBonus = ba ? (ba.text ?? ba.choice) : null;
+  }
+  if (bq && G.phase === 'question') s.hasBonus = true;
+  if (G.phase === 'bonus') s.bonusFor = G.players[G.q.bonusFor]?.name || '';
   if (G.phase === 'reveal' && G.reveal) {
     s.reveal = {
+      bonusText: G.reveal.bonusText || null,
       correctText: q.type === 'buzzer' ? (q.answer || '') : q.type === 'type' ? (acceptedAnswers(q)[0] || '') : (q.options?.[G.reveal.correct] ?? ''),
       correct: G.reveal.correct ?? null,
       mine: G.reveal.results?.[pid] || null,
@@ -247,7 +261,7 @@ function handle(pid, m) {
       const sound = String(m.sound || '');
       if (sound && playerList().some(o => o.pid !== pid && o.sound === sound)) return send(pid, { t: 'error', msg: 'That sound just got taken — pick another!', field: 'sound' });
       if (creatureTaken(pid, m.creature)) return send(pid, { t: 'error', msg: 'Someone just grabbed that creature — here’s another!', field: 'creature' });
-      G.players[pid] = { pid, name, creature: sanitizeCreature(m.creature), sound, score: p?.score || 0, delta: p?.delta || 0, connected: true, joinedAt: p?.joinedAt || Date.now() };
+      G.players[pid] = { pid, name, creature: sanitizeCreature(m.creature), photo: cleanPhoto(m.photo) ?? p?.photo ?? '', sound, score: p?.score || 0, delta: p?.delta || 0, connected: true, joinedAt: p?.joinedAt || Date.now() };
       if (!G.order.includes(pid)) G.order.push(pid);
       if (!p) { sfx('join'); }
       changed();
@@ -257,13 +271,18 @@ function handle(pid, m) {
       if (!p) return;
       if (m.creature && !creatureTaken(pid, m.creature)) p.creature = sanitizeCreature(m.creature);
       if (m.sound && !playerList().some(o => o.pid !== pid && o.sound === m.sound)) p.sound = String(m.sound);
+      if (cleanPhoto(m.photo)) p.photo = cleanPhoto(m.photo);
       changed();
       break;
     }
     case 'answer': return onAnswer(pid, m);
     case 'buzz': return onBuzz(pid, m);
+    case 'bonus': return onBonus(pid, m);
   }
 }
+
+// Selfies arrive as small JPEG data URLs; anything else is ignored.
+const cleanPhoto = v => (typeof v === 'string' && v.length < 150000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null);
 
 const creatureTaken = (pid, c) => !!c?.name && playerList().some(o => o.pid !== pid && o.creature?.name === c.name);
 
@@ -290,24 +309,37 @@ function primary() {
       break;
     case 'intro': startQuestion(0); break;
     case 'listen': beginQuestion(); break;
+    case 'bonus': finishBuzzBonus(); break;
     case 'question':
       if (q.type === 'slide') advance();
       else if (optionCount(q)) revealMC();
       else if (q.type === 'type') revealType();
       else revealBuzzNone();
       break;
-    case 'reveal':
-      if (G.settings.showScores && q.type !== 'slide') { G.phase = 'scores'; changed(); }
-      else advance();
+    case 'reveal': advance(); break;
+    case 'scores':
+      // next round starts: its scores count from here
+      G.roundScored = false;
+      G.roundBase = Object.fromEntries(playerList().map(p => [p.pid, p.score]));
+      advance();
       break;
-    case 'scores': advance(); break;
   }
 }
 
+// Scores and standings only come up at the end of a round: before the next round's title
+// slide, and after the last question.
+const isRound = q => q?.type === 'slide' && !!q.round;
 function advance() {
-  if (G.qi + 1 < quiz.questions.length) startQuestion(G.qi + 1);
+  const next = G.qi + 1;
+  if (G.phase !== 'scores' && G.roundScored && (next >= quiz.questions.length || isRound(quiz.questions[next]))) {
+    G.phase = 'scores';
+    for (const p of playerList()) p.delta = p.score - (G.roundBase?.[p.pid] ?? 0);
+    return changed();
+  }
+  if (next < quiz.questions.length) startQuestion(next);
   else { G.phase = 'final'; G.q = null; changed(); }
 }
+const roundNumber = () => quiz.questions.slice(0, G.qi + 1).filter(isRound).length;
 
 function startQuestion(i) {
   const q = quiz.questions[i];
@@ -321,9 +353,10 @@ function startQuestion(i) {
   G.q = {
     key: `q${i}-${Date.now().toString(36)}`, startedAt: Date.now(),
     endsAt: time > 0 && !listen ? Date.now() + time * 1000 : 0, time,
-    answers: {}, buzz: { queue: [], locked: [], current: null, resolved: null },
+    answers: {}, bonus: {}, buzz: { queue: [], locked: [], current: null, resolved: null },
   };
   playerList().forEach(p => p.delta = 0);
+  if (q.type !== 'slide') G.roundScored = true;
   lastTickSec = -1;
   if (q.type !== 'slide' && !listen) sfx('whoosh');
   changed();
@@ -367,7 +400,65 @@ function onAnswer(pid, m) {
     setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) (q.type === 'type' ? revealType() : revealMC()); }, 900);
   }
 }
-const allAnswered = () => { const a = activePlayers(); return a.length > 0 && a.every(p => G.q.answers[p.pid]); };
+const allAnswered = () => {
+  const a = activePlayers(), bq = bonusOf(cur());
+  return a.length > 0 && a.every(p => G.q.answers[p.pid] && (!bq || G.q.bonus?.[p.pid]));
+};
+
+// ---------- bonus questions ----------
+// Timed questions: anyone who answers gets the bonus question on their phone, on the same
+// countdown. Buzzer questions: whoever gets it right gets the bonus, with its own timer.
+// Each correct bonus answer is worth a flat number of points.
+const bonusOf = q => (q && q.type !== 'slide' && q.bonus && String(q.bonus.text || '').trim() ? q.bonus : null);
+const bonusAnswerText = bq => (bq.type === 'type' ? acceptedAnswers(bq)[0] || '' : bq.options?.[Number(bq.correct) || 0] ?? '');
+
+function onBonus(pid, m) {
+  const q = cur(), bq = bonusOf(q);
+  if (!bq || !G.q || m.key !== G.q.key || !G.players[pid]) return;
+  G.q.bonus ||= {};
+  if (G.q.bonus[pid]) return;
+  if (G.phase === 'question') { if (q.type === 'buzzer' || !G.q.answers[pid]) return; }
+  else if (G.phase !== 'bonus' || G.q.bonusFor !== pid) return;
+  let a;
+  if (bq.type === 'type') {
+    const text = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    if (!text) return;
+    a = { text };
+  } else {
+    const choice = Number(m.choice);
+    if (!Number.isInteger(choice) || choice < 0 || choice >= optionCount(bq)) return;
+    a = { choice };
+  }
+  G.q.bonus[pid] = a;
+  sfx('answer');
+  if (G.phase === 'bonus') return finishBuzzBonus();
+  changed();
+  if (allAnswered()) {
+    const key = G.q.key;
+    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) (q.type === 'type' ? revealType() : revealMC()); }, 900);
+  }
+}
+
+function scoreBonus(results) {
+  const bq = bonusOf(cur());
+  if (!bq) return;
+  const worth = num(bq.points, 50);
+  G.reveal.bonusText = bonusAnswerText(bq);
+  for (const [pid, a] of Object.entries(G.q.bonus || {})) {
+    const correct = bq.type === 'type' ? answerMatches(a.text, acceptedAnswers(bq)) : a.choice === (Number(bq.correct) || 0);
+    const p = G.players[pid];
+    if (correct && p) { p.score += worth; p.delta = (p.delta || 0) + worth; }
+    (results[pid] ||= {}).bonus = { correct, given: a.text ?? bq.options?.[a.choice] ?? '' };
+  }
+}
+
+function finishBuzzBonus() {
+  if (G?.phase !== 'bonus') return;
+  scoreBonus(G.reveal.results);
+  G.phase = 'reveal';
+  sfx('reveal');
+  changed();
+}
 
 function revealMC() {
   const q = cur();
@@ -386,6 +477,7 @@ function revealMC() {
     if (r.rank === 1) fastest = p.pid;
   }
   G.reveal = { correct, results, fastest, correctCount: list.filter(a => a.correct).length };
+  scoreBonus(results);
   G.phase = 'reveal';
   sfx('reveal');
   changed();
@@ -403,6 +495,7 @@ function revealType() {
   G.reveal = { results, typed: true };
   G.phase = 'reveal';
   rescoreType();
+  scoreBonus(results);
   sfx('reveal');
   changed();
 }
@@ -472,6 +565,8 @@ function judge(right) {
     b.resolved = 'correct';
     G.reveal = { winner: b.current, results: buzzResults(), correctCount: 1 };
     G.phase = 'reveal';
+    const bq = bonusOf(q);
+    if (bq) { G.phase = 'bonus'; G.q.bonusFor = b.current; G.q.bonusEnds = Date.now() + num(bq.time, 15) * 1000; }
     sfx('correct');
     confetti(2500);
   } else {
@@ -537,6 +632,13 @@ function sweepOffline() {
 function tick() {
   if (!G) return;
   sweepOffline();
+  if (G.phase === 'bonus' && G.q?.bonusEnds) {
+    const left = G.q.bonusEnds - Date.now();
+    const el = $('#bonusNum');
+    if (el) el.textContent = Math.max(0, Math.ceil(left / 1000));
+    if (left <= 0) finishBuzzBonus();
+    return;
+  }
   if (G.phase !== 'question' || !G.q?.endsAt) return;
   const left = G.q.endsAt - Date.now();
   const sec = Math.max(0, Math.ceil(left / 1000));
@@ -579,7 +681,9 @@ function endGame() {
   localStorage.removeItem(SAVE_KEY);
   document.removeEventListener('keydown', onKey);
   stopSound();
+  stopClip();
   G = null; quiz = null; renderedKey = '';
+  clearYouTube();
   showPicker();
 }
 let endArmed = 0;
@@ -593,7 +697,7 @@ function confirmEnd() {
 
 function playAgain() {
   playerList().forEach(p => { p.score = 0; p.delta = 0; });
-  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null;
+  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null; G.roundBase = null; G.roundScored = false;
   changed();
 }
 
@@ -637,10 +741,11 @@ function joinBase() {
   return new URL('./', location.href).href;
 }
 const prettyURL = u => u.replace(/^https?:\/\//, '').replace(/\/$/, '');
-const cr = (p, opts) => creatureSVG(p?.creature, opts);
+const cr = (p, opts) => avatarHTML(p, opts);
 
 function render() {
   if (!G) return;
+  warmYouTube();
   const key = `${G.phase}:${G.qi}:${G.quizId}`;
   if (key !== renderedKey) { renderedKey = key; renderScreen(); }
   update();
@@ -648,7 +753,7 @@ function render() {
 
 function barHTML() {
   const q = cur();
-  const showQ = q && q.type !== 'slide' && ['listen', 'question', 'reveal'].includes(G.phase);
+  const showQ = q && q.type !== 'slide' && ['listen', 'question', 'bonus', 'reveal'].includes(G.phase);
   return `<div class="host-bar">
     <div class="code-chip">${esc(prettyURL(joinBase()))} · <b>${esc(G.code)}</b></div>
     <span id="netState" style="opacity:.85">${netLabel()}</span>
@@ -673,7 +778,7 @@ function wireCommon() {
 function renderScreen() {
   const q = cur();
   stopClip();
-  const bg = (['listen', 'question', 'reveal'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
+  const bg = (['listen', 'question', 'bonus', 'reveal'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
   applyBg(bgEl, bg);
   const ph = G.phase;
   let main = '', ctrl = '';
@@ -697,7 +802,6 @@ function renderScreen() {
           <div class="lobby-status" id="lobbyStatus"></div>
           <button class="btn btn-huge btn-pink" data-act="next" id="startBtn">Everybody's In!</button>
           <div class="row wrap" style="justify-content:center;color:#fff;font-weight:600">
-            <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="showScores" ${G.settings.showScores ? 'checked' : ''}> Scoreboard after each question</label>
             <select class="input" id="quizSel" style="width:auto;font-size:15px;padding:6px 10px"><option>Loading…</option></select>
           </div>
         </div>
@@ -722,16 +826,25 @@ function renderScreen() {
       ${clipHTML(q)}
     </div>`;
     ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Start the clip again (R)">🔁 Replay</button><button class="btn btn-sm btn-green" data-act="next">Show question ▶</button>`;
+  } else if (ph === 'bonus') {
+    const w = G.players[G.q.bonusFor];
+    main = `<div class="stage">
+      <div class="q-type-tag pop-in">🎁 Bonus question</div>
+      <div class="buzz-winner pop-in"><div class="c">${cr(w, { mood: 'happy' })}</div><div><div class="nm">${esc(w?.name || '?')}</div><div class="sub">gets a bonus question on their phone!</div></div></div>
+      <div class="timer-num" id="bonusNum">${num(bonusOf(q)?.time, 15)}</div>
+    </div>`;
+    ctrl = `<button class="btn btn-sm btn-white" data-act="next">Skip bonus ▶</button>`;
   } else if (ph === 'question' || ph === 'reveal') {
     main = questionScreen(q);
     if (q.type === 'slide') ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
     else if (ph === 'question' && q.type === 'buzzer') ctrl = `<span id="judgeCtl"></span>`;
     else if (ph === 'question') ctrl = `<span class="kbd">P = peek answer${hasClip(q) ? ' · R = replay clip' : ''}</span><button class="btn btn-sm btn-white" data-act="next">Reveal now</button>`;
-    else ctrl = `<button class="btn btn-sm btn-green" data-act="next">${G.settings.showScores ? 'Scores ▶' : 'Next ▶'}</button>`;
+    else ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
     if (hasClip(q)) ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Play the clip again (R)">🔁 Replay music</button>` + ctrl;
   } else if (ph === 'scores') {
-    main = `<div class="stage"><h1 class="display splash-title" style="font-size:clamp(40px,4.5vw,90px)">Scoreboard</h1><div class="board ${playerList().length > 10 ? 'two-col' : ''}" id="board"></div></div>`;
-    ctrl = `<button class="btn btn-sm btn-green" data-act="next">${G.qi + 1 < quiz.questions.length ? 'Next Question ▶' : 'Final Results ▶'}</button>`;
+    const last = G.qi + 1 >= quiz.questions.length;
+    main = `<div class="stage"><h1 class="display splash-title" style="font-size:clamp(40px,4.5vw,90px)">${roundNumber() ? `Round ${roundNumber()} Scores` : last ? 'Final Scores' : 'Scoreboard'}</h1><div class="board ${playerList().length > 10 ? 'two-col' : ''}" id="board"></div></div>`;
+    ctrl = `<button class="btn btn-sm btn-green" data-act="next">${last ? 'Final Results ▶' : 'Next Round ▶'}</button>`;
   } else if (ph === 'final') {
     main = finalScreen();
     ctrl = `<button class="btn btn-sm btn-cyan" id="againBtn">Play Again</button>`;
@@ -743,7 +856,6 @@ function renderScreen() {
 
   if (ph === 'lobby') {
     drawQR();
-    $('#showScores').onchange = e => { G.settings.showScores = e.target.checked; persist(); };
     fillQuizSelect();
   }
   if (ph === 'scores') animateBoard();
@@ -792,7 +904,8 @@ function questionScreen(q) {
     pickersHTML = (q.options || []).slice(0, optionCount(q)).map((_, i) =>
       playerList().filter(p => G.reveal.results[p.pid]?.choice === i).map(p => `<span class="pk" title="${esc(p.name)}">${cr(p, { still: true })}</span>`).join(''));
   }
-  const footer = (reveal ? revealFooter(q) : (optionCount(q) || q.type === 'type' ? `${timer}<div class="answered-row" id="answered"></div>` : timer)) + clipHTML(q);
+  const bonusHint = !reveal && bonusOf(q) ? `<div class="bonus-hint pop-in">🎁 ${q.type === 'buzzer' ? 'Get it right to unlock a bonus question!' : 'Answer to unlock a bonus question on your phone!'}</div>` : '';
+  const footer = (reveal ? revealFooter(q) : (optionCount(q) || q.type === 'type' ? `${timer}${bonusHint}<div class="answered-row" id="answered"></div>` : timer + bonusHint)) + clipHTML(q);
   const peek = `<div class="peek-box hidden" id="peekBox" style="position:fixed;left:18px;bottom:18px;z-index:20">Answer: ${esc(peekText || '—')}</div>`;
   return stageHTML(reveal && q.type !== 'buzzer' ? { ...q, image: '' } : q, {
     correct: reveal && optionCount(q) ? G.reveal.correct : undefined,
@@ -803,68 +916,79 @@ function questionScreen(q) {
   }) + peek;
 }
 
+// What everyone sees after a question: the answer and who got it right. Points, speed and
+// standings stay hidden until the end of the round.
 function revealFooter(q) {
   const r = G.reveal;
-  if (q.type === 'buzzer') return '';
-  const f = r.fastest ? G.players[r.fastest] : null;
+  const bq = bonusOf(q);
+  const bonusLine = bq ? `<div class="bonus-reveal pop-in">🎁 Bonus answer: <b>${esc(r.bonusText || bonusAnswerText(bq))}</b></div>` : '';
+  if (q.type === 'buzzer') return bonusLine;
   const typed = !!r.typed;
-  const ordered = playerList().slice().sort((a, b) => {
-    const ra = r.results[a.pid], rb = r.results[b.pid];
-    if (ra.correct !== rb.correct) return ra.correct ? -1 : 1;
-    return (ra.rank || 99) - (rb.rank || 99) || (ra.ms ?? 1e9) - (rb.ms ?? 1e9);
-  });
-  return `<div class="fastest-banner pop-in">${f ? `⚡ Fastest: ${esc(f.name)} (${(r.results[f.pid].ms / 1000).toFixed(2)}s)` : 'Nobody got it! 😱'}</div>
+  const players = playerList();
+  const ordered = players.slice().sort((a, b) => (r.results[b.pid]?.correct ? 1 : 0) - (r.results[a.pid]?.correct ? 1 : 0));
+  return `<div class="fastest-banner pop-in">${r.correctCount ? `✔ ${r.correctCount} of ${players.length} got it right` : 'Nobody got it! 😱'}</div>
+    ${bonusLine}
     <div class="results-row ${ordered.length > 10 ? 'many' : ''}">${ordered.map((p, i) => {
-      const x = r.results[p.pid];
+      const x = r.results[p.pid] || {};
+      const b = x.bonus ? `<div class="ms">🎁 ${x.bonus.correct ? '✔' : '✗'}</div>` : '<div class="ms">&nbsp;</div>';
       return `<div class="res-card pop-in ${x.correct ? '' : 'wrong'} ${typed && x.text !== null ? 'toggle' : ''}" style="animation-delay:${.3 + i * .07}s" ${typed && x.text !== null ? `data-toggle="${esc(p.pid)}" title="Click to mark right/wrong"` : ''}>
-        ${x.rank === 1 ? '<div class="crown">👑</div>' : ''}
         <div class="c">${cr(p, { mood: x.correct ? 'happy' : 'sad' })}</div>
         <div class="nm">${esc(p.name)}</div>
-        ${typed ? `<div class="said">${x.text === null ? '—' : '“' + esc(x.text) + '”'}</div>` : ''}
-        <div class="pt">${x.correct ? '+' + x.points : x.ms === null ? 'No answer' : '✗'}</div>
-        <div class="ms">${x.ms !== null ? (x.ms / 1000).toFixed(2) + 's' : '&nbsp;'}</div>
+        ${typed ? `<div class="said">${x.text == null ? '—' : '“' + esc(x.text) + '”'}</div>` : ''}
+        <div class="pt">${x.correct ? '✔' : x.ms == null ? 'No answer' : '✗'}</div>
+        ${b}
       </div>`;
     }).join('')}</div>
     ${typed ? '<div class="splash-sub" style="font-size:clamp(13px,1vw,18px);opacity:.8">Host: click an answer to mark it right or wrong</div>' : ''}`;
 }
 
 // ---------- music clips (uploaded audio or YouTube) ----------
-let clipAudio = null, clipYT = null, clipTimer = null, clipSeq = 0;
+let clipAudio = null, clipYT = null, clipTimer = null, clipNote = null, clipSeq = 0;
 const hasClip = q => !!(q && (q.audio || q.youtube));
 // Questions with music play it first by default; the editor can switch that off per question.
 const listenFirst = q => !!(q && q.listenFirst !== false && q.type !== 'slide' && hasClip(q));
 function clipHTML(q) { return hasClip(q) ? `<div id="clipBox" class="clip-box ${q.showVideo ? 'show' : ''}"></div>` : ''; }
 
+// Every YouTube song still to come gets a muted, hidden player as soon as the game is open,
+// so YouTube's ads play out during the lobby and earlier questions. By the time a question
+// comes up its song is parked at the start point and plays straight away.
+const ytPool = new Map(); // key -> ClipPlayer
+let ytHolder = null;
+function ytKey(q) {
+  const yt = q?.youtube && parseYouTube(q.youtube);
+  if (!yt || q.type === 'slide') return null;
+  return { key: `${q.id}|${yt.id}|${Number(q.clipStart) || yt.start || 0}|${q.showVideo ? 1 : 0}`, id: yt.id, start: Number(q.clipStart) || yt.start || 0 };
+}
+function warmYouTube() {
+  if (!quiz || !G) return clearYouTube();
+  if (!ytHolder) { ytHolder = document.createElement('div'); ytHolder.className = 'yt-holder'; document.body.appendChild(ytHolder); }
+  const keep = new Set();
+  quiz.questions.forEach((q, i) => {
+    const k = i >= G.qi ? ytKey(q) : null;
+    if (!k) return;
+    keep.add(k.key);
+    if (!ytPool.has(k.key)) ytPool.set(k.key, new ClipPlayer(ytHolder, { id: k.id, start: k.start, controls: q.showVideo }));
+  });
+  for (const [key, cp] of ytPool) if (!keep.has(key)) { cp.destroy(); ytPool.delete(key); }
+}
+function clearYouTube() { for (const cp of ytPool.values()) cp.destroy(); ytPool.clear(); }
+
 function stopClip() {
   clipSeq++;
   if (clipAudio) { clipAudio.pause(); clipAudio = null; }
-  if (clipYT) { try { clipYT.destroy(); } catch {} clipYT = null; }
+  if (clipYT) { clipYT.pause(); clipYT.el.classList.remove('shown'); clipYT = null; }
   clearInterval(clipTimer);
+  clearTimeout(clipNote);
   const box = $('#clipBox');
-  if (box) box.innerHTML = '';
+  if (box) { box.innerHTML = ''; box.classList.remove('live'); }
 }
 
 // Host's replay button / R key. While the song is playing first, the question then
 // appears when the replayed clip ends.
 function replayClip() { playClip(G?.phase === 'listen' ? beginQuestion : null); }
 
-let ytReady = null;
-function loadYouTubeAPI() {
-  if (window.YT?.Player) return Promise.resolve(window.YT);
-  return ytReady ||= new Promise((resolve, reject) => {
-    const prev = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    s.onerror = () => { ytReady = null; reject(new Error('YouTube did not load')); };
-    document.head.appendChild(s);
-    setTimeout(() => reject(new Error('YouTube did not load')), 10000);
-  });
-}
-
 // Plays the current question's clip from its start point for its length, and runs onDone
-// once it finishes. The end is judged by the song's own position, so a slow load or a
-// YouTube ad before it doesn't cut the clip short or bring the question in early.
+// once it finishes.
 function playClip(onDone) {
   const q = cur();
   const box = $('#clipBox');
@@ -872,18 +996,18 @@ function playClip(onDone) {
   stopClip();
   const seq = clipSeq;
   const len = Number(q.clipLen) || 0;
-  let start = Number(q.clipStart) || 0;
   let finished = false;
   const finish = () => {
     if (finished || seq !== clipSeq) return;
     finished = true;
     clearInterval(clipTimer);
     if (clipAudio) clipAudio.pause();
-    try { clipYT?.pauseVideo(); } catch {}
+    if (clipYT) { clipYT.pause(); clipYT.el.classList.remove('shown'); }
     onDone?.();
   };
 
   if (q.audio) {
+    const start = Number(q.clipStart) || 0;
     const a = new Audio(q.audio);
     clipAudio = a;
     a.addEventListener('loadedmetadata', () => { if (start) a.currentTime = start; a.play().catch(() => toast('Press R or 🔁 to play the clip')); }, { once: true });
@@ -892,42 +1016,33 @@ function playClip(onDone) {
     a.load();
     return;
   }
-  const yt = parseYouTube(q.youtube);
-  if (!yt) return toast('That YouTube link looks wrong');
-  start = start || yt.start;
-  const vars = { autoplay: 1, mute: 1, start, controls: q.showVideo ? 1 : 0, rel: 0, playsinline: 1 };
-  if (len) vars.end = start + len;
-  box.innerHTML = '<div id="ytSlot"></div>';
-  loadYouTubeAPI().then(YT => {
+
+  warmYouTube();
+  const k = ytKey(q);
+  const cp = k && ytPool.get(k.key);
+  if (!cp) return toast('That YouTube link looks wrong');
+  if (cp.failed) return toast("That YouTube video won't play here. Press Show question to carry on", 6000);
+  clipYT = cp;
+  let live = false;
+  const place = () => {
+    const r = box.getBoundingClientRect();
+    Object.assign(cp.el.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  };
+  cp.onlive = () => {
     if (seq !== clipSeq) return;
-    // youtube.com rather than youtube-nocookie so a YouTube Premium sign-in on this computer removes ads.
-    clipYT = new YT.Player('ytSlot', {
-      videoId: yt.id, playerVars: vars,
-      events: {
-        onReady: e => { e.target.mute(); e.target.playVideo(); },
-        onStateChange: e => { if (e.data === YT.PlayerState.ENDED) finish(); },
-        onError: () => toast("That YouTube video won't play here. Press Show question to carry on", 6000),
-      },
-    });
-    // The player starts muted (and hidden) and only turns the sound on once the song itself
-    // is playing from the start point, so an ad YouTube puts in front of it plays silently.
-    const began = Date.now();
-    let live = false;
-    const goLive = () => { live = true; try { clipYT.unMute(); clipYT.setVolume(100); } catch {} box.classList.add('live'); };
-    clipTimer = setInterval(() => {
-      try {
-        const t = clipYT?.getCurrentTime?.() ?? 0;
-        const playing = clipYT?.getPlayerState?.() === YT.PlayerState.PLAYING;
-        if (!live && ((playing && t >= start + 0.25) || Date.now() - began > 60000)) goLive();
-        if (len && live && t >= start + len) finish();
-      } catch {}
-    }, 200);
-  }).catch(() => {
-    // YouTube's player controls didn't load: plain embed, and time the clip ourselves.
-    if (seq !== clipSeq) return;
-    box.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(yt.id)}?${new URLSearchParams(vars)}" allow="autoplay; encrypted-media" title="Music clip"></iframe>`;
-    if (len) clipTimer = setTimeout(finish, len * 1000 + 3000);
-  });
+    live = true;
+    clearTimeout(clipNote);
+    box.classList.add('live');
+    if (q.showVideo) { place(); cp.el.classList.add('shown'); }
+  };
+  cp.onended = finish;
+  cp.onerror = () => toast("That YouTube video won't play here. Press Show question to carry on", 6000);
+  if (!cp.play()) clipNote = setTimeout(() => toast('⏳ YouTube is playing an ad first (muted). The song starts as soon as it ends', 8000), 2500);
+  clipTimer = setInterval(() => {
+    if (!live) return;
+    if (q.showVideo) place();
+    if (len && cp.time() >= k.start + len) finish();
+  }, 200);
 }
 
 function finalScreen() {
@@ -976,8 +1091,8 @@ function update() {
     const row = $('#answered');
     row?.classList.toggle('many', playerList().length > 10);
     if (row) syncChildren(row, playerList().map(p => {
-      const done = !!G.q.answers[p.pid];
-      return { key: p.pid, sig: String(done) + p.connected, html: `<div class="who ${done ? 'pop-in' : 'waiting'}"><div class="c">${cr(p, { still: !done })}</div><div class="n">${esc(p.name)}</div></div>` };
+      const done = !!G.q.answers[p.pid], bonus = !!G.q.bonus?.[p.pid];
+      return { key: p.pid, sig: String(done) + bonus + p.connected, html: `<div class="who ${done ? 'pop-in' : 'waiting'}"><div class="c">${cr(p, { still: !done })}</div><div class="n">${esc(p.name)}${bonus ? ' 🎁' : ''}</div></div>` };
     }));
   }
   if (q?.type === 'buzzer' && (ph === 'question' || ph === 'reveal')) updateBuzz(q);
@@ -1000,7 +1115,7 @@ function updateBuzz(q) {
   let html = '';
   if (G.phase === 'reveal') {
     const w = G.reveal.winner ? G.players[G.reveal.winner] : null;
-    html = w ? `<div class="buzz-winner pop-in"><div class="c">${cr(w, { mood: 'happy' })}</div><div><div class="nm">${esc(w.name)}</div><div class="sub" style="color:var(--green)">Got it! +${w.delta}</div></div></div>`
+    html = w ? `<div class="buzz-winner pop-in"><div class="c">${cr(w, { mood: 'happy' })}</div><div><div class="nm">${esc(w.name)}</div><div class="sub" style="color:var(--green)">Got it!</div></div></div>`
       : `<div class="buzz-hint" style="animation:none">Nobody got it!</div>`;
   } else if (b.current) {
     const p = G.players[b.current];
@@ -1010,7 +1125,7 @@ function updateBuzz(q) {
     html = `<div class="buzz-hint">${b.locked.length ? 'Anyone else? BUZZ IN!' : 'BUZZ IN!'}</div>`;
   }
   if (G.phase === 'question' && queue.length) html += `<div class="buzz-queue">Up next: ${queue.map(p => `<span class="pk">${cr(p, { still: true })}</span>${esc(p.name)}`).join(' ')}</div>`;
-  if (locked.length) html += `<div class="buzz-queue" style="opacity:.8">Locked out: ${locked.map(p => `${esc(p.name)}${p.delta < 0 ? ` (${p.delta})` : ''}`).join(', ')}</div>`;
+  if (locked.length) html += `<div class="buzz-queue" style="opacity:.8">Locked out: ${locked.map(p => esc(p.name)).join(', ')}</div>`;
   area.innerHTML = html;
 
   const ctl = $('#judgeCtl');

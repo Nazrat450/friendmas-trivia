@@ -15,6 +15,9 @@ export const GITHUB_REPO = 'Nazrat450/friendmas-trivia';
 export const GITHUB_BRANCH = 'main';
 export const CRYPTO_SALT = 'friendmas-trivia/v1';
 
+// Player icons: 'photo' = players take a selfie when they join, 'creature' = the original creatures.
+export const AVATARS = 'photo';
+
 export const MAX_PLAYERS = 20;
 export const NAME_MAX = 14;
 

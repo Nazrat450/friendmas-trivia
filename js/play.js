@@ -4,6 +4,7 @@ import { $, $$, esc, toast, rid, ordinal, keepAwake } from './util.js';
 import { creatureSVG, randomCreature } from './creature.js';
 import { loadSounds, playSound, primeSound } from './sounds.js';
 import { SHAPES } from './stage.js';
+import { avatarHTML, usePhotos, photoFromFile } from './avatar.js';
 
 const app = $('#app');
 const SESSION = 'fm_play';
@@ -26,6 +27,20 @@ let pendingBuzz = null;
 let buzzSoundFor = null;     // question key we already played our buzzer sound for
 let reconnectTimer = null;
 let joinError = '';
+let pendingBonus = null;     // { key, value } bonus answer sent but not yet confirmed
+me.photo = me.photo || localStorage.getItem('fm_photo') || '';
+
+// This phone's own icon (the host never sends photos back, to keep updates small).
+const selfAvatar = p => ({ name: p?.name || me.name, photo: me.photo, creature: p?.creature || me.creature });
+async function useSelfie(file, after) {
+  if (!file) return;
+  try {
+    me.photo = await photoFromFile(file);
+    try { localStorage.setItem('fm_photo', me.photo); } catch {}
+    saveMe();
+    after?.();
+  } catch (e) { toast(e.message); }
+}
 
 const takenCreatures = () => (S?.players || []).filter(p => p.pid !== pid).map(p => p.creature?.name).filter(Boolean);
 const saveMe = () => sessionStorage.setItem(SESSION, JSON.stringify(me));
@@ -121,7 +136,8 @@ function onMessage(m) {
   if (!m || typeof m !== 'object') return;
   if (m.t === 'state') {
     S = m.s;
-    deadline = S.q && S.q.remaining !== null && S.phase === 'question' ? performance.now() + S.q.remaining : null;
+    deadline = S.q && S.q.remaining !== null && S.phase === 'question' ? performance.now() + S.q.remaining
+      : S.phase === 'bonus' && S.bonus && S.bonus.remaining !== null ? performance.now() + S.bonus.remaining : null;
     onState();
   }
   else if (m.t === 'error') {
@@ -178,11 +194,12 @@ function onState() {
 }
 
 const myPlayer = () => S?.players.find(p => p.pid === pid);
-const topSig = () => { const p = myPlayer(); return p ? JSON.stringify([p.name, p.score, p.creature]) : ''; };
+const showScore = () => ['scores', 'final'].includes(S?.phase);
+const topSig = () => { const p = myPlayer(); return p ? JSON.stringify([p.name, showScore() && p.score, p.creature, me.photo.length]) : ''; };
 function topHTML() {
   const p = myPlayer();
   if (!p) return '';
-  return `<div class="phone-top"><span class="mini-cr">${creatureSVG(p.creature, { still: true })}</span><span class="nm">${esc(p.name)}</span><span class="sc">${p.score}</span></div>`;
+  return `<div class="phone-top"><span class="mini-cr">${avatarHTML(selfAvatar(p), { still: true })}</span><span class="nm">${esc(p.name)}</span><span class="sc">${showScore() ? p.score : ''}</span></div>`;
 }
 
 // ---------- creature + sound setup (before joining) ----------
@@ -191,15 +208,20 @@ function setupView() {
   if (!me.creature?.name || takenCreatures().includes(me.creature.name)) { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); }
   const taken = new Set(S.players.filter(p => p.pid !== pid).map(p => p.sound));
   if (me.sound && taken.has(me.sound)) me.sound = '';
-  const sig = 'setup' + JSON.stringify([me.creature, me.sound, [...taken], joinError, S.full]);
+  const sig = 'setup' + JSON.stringify([me.creature, me.photo.length, me.sound, [...taken], joinError, S.full]);
   if (S.full) return { sig, html: `<div class="card center"><h2>Room ${esc(S.code)} is full 😢</h2><p>Ask the host to make some room.</p></div>` };
   return {
     sig,
     html: `
+      ${usePhotos ? `
+      <h2 class="display status-title" style="font-size:34px">${me.photo ? 'Looking good!' : 'Take a selfie!'}</h2>
+      <div class="big-creature" id="bigCr">${avatarHTML(selfAvatar(), { mood: me.photo ? 'happy' : '' })}</div>
+      <label class="btn btn-sm btn-cyan" style="align-self:center;cursor:pointer">📸 ${me.photo ? 'Retake selfie' : 'Take a selfie'}<input type="file" accept="image/*" capture="user" id="selfieIn" hidden></label>
+      <p class="status-sub" style="margin:0">${me.photo ? 'This is your icon for the game' : "It's your icon for the game (skip it and you'll get your initial)"}</p>` : `
       <h2 class="display status-title" style="font-size:34px">Meet your creature!</h2>
       <div class="big-creature" id="bigCr">${creatureSVG(me.creature, { mood: 'happy' })}</div>
       ${me.creature.name ? `<p class="cr-name">You're <b>${esc(/^[aeiou]/i.test(me.creature.name) ? 'an' : 'a')} ${esc(me.creature.name)}</b>!</p>` : ''}
-      <button class="btn btn-sm btn-cyan" id="reroll" style="align-self:center">🎲 Give me another</button>
+      <button class="btn btn-sm btn-cyan" id="reroll" style="align-self:center">🎲 Give me another</button>`}
       <div class="card" style="padding:14px">
         <label class="lbl">Pick your buzzer sound <span class="muted" style="text-transform:none;letter-spacing:0">(tap to hear it)</span></label>
         <div class="sound-grid">${sounds.map(s => `<button class="sound-btn ${s.id === me.sound ? 'sel' : ''} ${taken.has(s.id) ? 'taken' : ''}" data-sound="${esc(s.id)}" ${taken.has(s.id) ? 'disabled' : ''}>
@@ -208,7 +230,8 @@ function setupView() {
       <div class="err center" style="color:#fff;text-shadow:0 2px 0 var(--ink)">${esc(joinError)}</div>
       <button class="btn btn-pink btn-block btn-huge" id="ready" ${me.sound ? '' : 'disabled'}>${me.sound ? "I'm Ready!" : 'Pick a sound ☝️'}</button>`,
     after() {
-      $('#reroll').onclick = () => { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); viewSig = ''; onState(); };
+      $('#reroll') && ($('#reroll').onclick = () => { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); viewSig = ''; onState(); });
+      $('#selfieIn') && ($('#selfieIn').onchange = e => useSelfie(e.target.files[0], () => { viewSig = ''; onState(); }));
       $$('[data-sound]').forEach(b => b.onclick = () => {
         me.sound = b.dataset.sound; saveMe(); playSound(me.sound);
         $$('.sound-btn').forEach(x => x.classList.toggle('sel', x === b));
@@ -218,7 +241,7 @@ function setupView() {
         joinError = '';
         primeSound(me.sound);
         $('#ready').disabled = true; $('#ready').textContent = 'Joining…';
-        send({ t: 'join', pid, name: me.name, creature: me.creature, sound: me.sound });
+        send({ t: 'join', pid, name: me.name, creature: me.creature, sound: me.sound, photo: usePhotos && me.photo ? me.photo : undefined });
       };
     }
   };
@@ -227,18 +250,21 @@ function setupView() {
 // ---------- in-game views ----------
 function gameView() {
   const p = myPlayer();
-  const cr = mood => `<div class="big-creature">${creatureSVG(p?.creature, { mood })}</div>`;
+  const cr = mood => `<div class="big-creature">${avatarHTML(selfAvatar(p), { mood })}</div>`;
   const ph = S.phase;
 
   if (ph === 'lobby') {
     return {
-      sig: 'lobby' + S.players.length + JSON.stringify(p?.creature),
+      sig: 'lobby' + S.players.length + JSON.stringify(p?.creature) + me.photo.length,
       html: `${cr('happy')}
         <h2 class="display status-title">You're in!</h2>
         <p class="status-sub">Waiting for the host to start…<br>${S.players.length} player${S.players.length === 1 ? '' : 's'} so far</p>
-        <button class="btn btn-sm btn-white" id="reroll" style="align-self:center">🎲 New creature</button>`,
+        ${usePhotos
+          ? `<label class="btn btn-sm btn-white" style="align-self:center;cursor:pointer">📸 Retake selfie<input type="file" accept="image/*" capture="user" id="selfieIn" hidden></label>`
+          : `<button class="btn btn-sm btn-white" id="reroll" style="align-self:center">🎲 New creature</button>`}`,
       after() {
-        $('#reroll').onclick = () => { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); send({ t: 'profile', creature: me.creature }); };
+        $('#reroll') && ($('#reroll').onclick = () => { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); send({ t: 'profile', creature: me.creature }); });
+        $('#selfieIn') && ($('#selfieIn').onchange = e => useSelfie(e.target.files[0], () => { send({ t: 'profile', photo: me.photo }); viewSig = ''; onState(); }));
       }
     };
   }
@@ -255,8 +281,11 @@ function gameView() {
 
   if (ph === 'question' && S.q) {
     const q = S.q;
-    if (q.type === 'slide') return { sig: 'slide' + q.key, html: `${cr('')}<h2 class="display status-title">👀 Eyes on the big screen!</h2>` };
+    if (q.type === 'slide') return q.round
+      ? { sig: 'round' + q.key, html: `${cr('happy')}<h2 class="display status-title">🏁 ${esc(q.text || 'New round!')}</h2><p class="status-sub">Eyes on the big screen!</p>` }
+      : { sig: 'slide' + q.key, html: `${cr('')}<h2 class="display status-title">👀 Eyes on the big screen!</h2>` };
     if (q.type === 'buzzer') return buzzerView(q, p);
+    if (S.bonus && S.myAnswer !== null) return bonusView(cr);
     if (q.type === 'type') return typeView(q, cr);
     const answered = S.myAnswer !== null ? S.myAnswer : (pendingAnswer?.key === q.key ? pendingAnswer.choice : null);
     if (answered !== null) {
@@ -272,6 +301,7 @@ function gameView() {
       sig: 'q' + q.key,
       html: `<div class="timer-pill ${deadline === null ? 'hidden' : ''}" id="ptimer">…</div>
         <div class="q-phone">${esc(q.text)}</div>
+        ${S.hasBonus ? '<div class="bonus-tag">🎁 Answer to unlock a bonus question</div>' : ''}
         <div class="answer-grid n${q.options.length}">${q.options.map((o, i) => `<button class="ans-btn o${i}" data-choice="${i}"><span class="shape">${SHAPES[i]}</span>${esc(o)}</button>`).join('')}</div>`,
       after() {
         $$('[data-choice]').forEach(b => b.onclick = () => {
@@ -285,24 +315,30 @@ function gameView() {
     };
   }
 
+  if (ph === 'bonus') {
+    if (S.bonus) return bonusView(cr);
+    return { sig: 'bwait' + S.bonusFor, html: `${cr('')}<h2 class="display status-title">🎁 Bonus!</h2><p class="status-sub">${esc(S.bonusFor)} is answering a bonus question…</p>` };
+  }
+
   if (ph === 'reveal' && S.reveal && S.q) {
     const r = S.reveal, mine = r.mine || {};
     if (S.q.type === 'buzzer') {
       const w = S.players.find(x => x.pid === r.winner);
       let html;
-      if (r.winner === pid) html = `<div class="result-banner good pop-in">You got it!<span class="pts">+${mine.points}</span></div>${cr('happy')}`;
-      else if (mine.locked) html = `<div class="result-banner bad pop-in">Nope!${mine.points < 0 ? `<span class="pts">${mine.points}</span>` : ''}</div>${cr('sad')}`;
+      if (r.winner === pid) html = `<div class="result-banner good pop-in">You got it!</div>${cr('happy')}`;
+      else if (mine.locked) html = `<div class="result-banner bad pop-in">Nope!</div>${cr('sad')}`;
       else html = `<div class="result-banner meh pop-in">${w ? `${esc(w.name)} got it!` : 'Nobody got it!'}</div>${cr('')}`;
       if (r.correctText) html += `<p class="status-sub">Answer: <b>${esc(r.correctText)}</b></p>`;
-      return { sig: 'rv' + S.q.key, html };
+      html += bonusResult(r, mine);
+      return { sig: 'rv' + S.q.key + JSON.stringify(mine.bonus || null), html };
     }
     let html;
     const said = mine.text ? `<p class="status-sub">You said: <b>“${esc(mine.text)}”</b></p>` : '';
-    if (mine.correct) html = `<div class="result-banner good pop-in">Correct!<span class="pts">+${mine.points}</span></div>${cr('happy')}
-      <p class="status-sub">${mine.rank === 1 ? '⚡ You were the fastest!' : `${ordinal(mine.rank)} fastest · ${(mine.ms / 1000).toFixed(2)}s`}</p>`;
+    if (mine.correct) html = `<div class="result-banner good pop-in">Correct!</div>${cr('happy')}`;
     else if (mine.ms === null || mine.ms === undefined) html = `<div class="result-banner meh pop-in">Too slow!</div>${cr('sad')}<p class="status-sub">Answer: <b>${esc(r.correctText)}</b></p>`;
     else html = `<div class="result-banner bad pop-in">Wrong!</div>${cr('sad')}<p class="status-sub">Answer: <b>${esc(r.correctText)}</b></p>`;
     if (S.q.type === 'type') html += said;
+    html += bonusResult(r, mine);
     return { sig: 'rv' + S.q.key + JSON.stringify(mine), html };
   }
 
@@ -315,10 +351,56 @@ function gameView() {
       html: `${final ? `<h2 class="display status-title">${place === 1 ? '🏆 You win!' : 'Game over!'}</h2>` : ''}
         ${cr(place === 1 ? 'happy' : place === ranked.length && ranked.length > 1 ? 'sad' : '')}
         <div class="result-banner ${place === 1 ? 'good' : 'meh'} pop-in">${ordinal(place)} place<span class="pts">${p?.score ?? 0} pts</span></div>
-        ${final ? '<p class="status-sub">Thanks for playing! 🎉</p>' : '<p class="status-sub">Eyes on the big screen…</p>'}`
+        ${final ? '<p class="status-sub">Thanks for playing! 🎉</p>' : `<p class="status-sub">${p?.delta > 0 ? `+${p.delta} this round · ` : ''}Eyes on the big screen…</p>`}`
     };
   }
   return { sig: 'wait' + ph, html: `${cr('')}<p class="status-sub">Hang tight…</p>` };
+}
+
+const bonusResult = (r, mine) => (mine.bonus
+  ? `<p class="status-sub">🎁 Bonus: ${mine.bonus.correct ? '<b>correct!</b> ✔' : `wrong ✗ · it was <b>${esc(r.bonusText || '')}</b>`}</p>`
+  : '');
+
+// The bonus question: shown once you've answered, on the same countdown (or, after winning a
+// buzzer question, on its own timer).
+function bonusView(cr) {
+  const b = S.bonus;
+  const sent = S.myBonus !== null && S.myBonus !== undefined ? S.myBonus : (pendingBonus?.key === b.key ? pendingBonus.value : null);
+  if (sent !== null) return { sig: 'bdone' + b.key, html: `${cr('happy')}<h2 class="display status-title">Locked in! 🔒</h2><p class="status-sub">🎁 Bonus answered · waiting for everyone else…</p>` };
+  if (deadline !== null && deadline - performance.now() <= 0) return { sig: 'blate' + b.key, html: `${cr('sad')}<h2 class="display status-title">Time's up!</h2>` };
+  const head = `<div class="timer-pill ${deadline === null ? 'hidden' : ''}" id="ptimer">…</div>
+    <div class="bonus-tag big">🎁 Bonus question! +${b.points}</div>
+    <div class="q-phone">${esc(b.text)}</div>`;
+  const lock = value => {
+    pendingBonus = { key: b.key, value };
+    navigator.vibrate?.(40);
+    send({ t: 'bonus', key: b.key, ...(typeof value === 'string' ? { text: value } : { choice: value }) });
+    viewSig = ''; onState();
+  };
+  if (b.type === 'type') {
+    return {
+      sig: 'bq' + b.key,
+      html: head + `<form id="bonusForm" class="card" style="display:flex;flex-direction:column;gap:12px;padding:14px" autocomplete="off">
+        <input class="input" id="bonusIn" maxlength="140" placeholder="Type your answer…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+        <button class="btn btn-pink btn-block" type="submit">Lock it in!</button></form>`,
+      after() {
+        const inp = $('#bonusIn');
+        setTimeout(() => inp.focus(), 60);
+        $('#bonusForm').onsubmit = e => {
+          e.preventDefault();
+          const text = inp.value.replace(/\s+/g, ' ').trim();
+          if (!text) return inp.focus();
+          inp.blur();
+          lock(text);
+        };
+      }
+    };
+  }
+  return {
+    sig: 'bq' + b.key,
+    html: head + `<div class="answer-grid n${b.options.length}">${b.options.map((o, i) => `<button class="ans-btn o${i}" data-bchoice="${i}"><span class="shape">${SHAPES[i]}</span>${esc(o)}</button>`).join('')}</div>`,
+    after() { $$('[data-bchoice]').forEach(btn => btn.onclick = () => lock(Number(btn.dataset.bchoice))); }
+  };
 }
 
 function typeView(q, cr) {
@@ -337,6 +419,7 @@ function typeView(q, cr) {
     html: `<div class="timer-pill ${deadline === null ? 'hidden' : ''}" id="ptimer">…</div>
       <div class="q-type-tag" style="align-self:center">${['lyrics', 'song', 'artist'].includes(q.category) ? '🎵 ' : ''}${esc(q.label || 'Type your answer')}</div>
       <div class="q-phone">${esc(q.text)}${lyric && !/(\.\.\.|…)\s*$/.test(q.text) ? ' …' : ''}</div>
+      ${S.hasBonus ? '<div class="bonus-tag">🎁 Answer to unlock a bonus question</div>' : ''}
       <form id="typeForm" class="card" style="display:flex;flex-direction:column;gap:12px;padding:14px" autocomplete="off">
         <input class="input" id="typeIn" maxlength="140" placeholder="${lyric ? 'Type the next line…' : 'Type your answer…'}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
         <button class="btn btn-pink btn-block" type="submit">Lock it in!</button>
@@ -360,7 +443,7 @@ function typeView(q, cr) {
 
 function buzzerView(q, p) {
   const b = S.buzz || { queue: [], locked: [] };
-  const cr = mood => `<div class="big-creature" style="width:min(40vw,160px);height:min(40vw,160px)">${creatureSVG(p?.creature, { mood })}</div>`;
+  const cr = mood => `<div class="big-creature" style="width:min(40vw,160px);height:min(40vw,160px)">${avatarHTML(selfAvatar(p), { mood })}</div>`;
   const current = S.players.find(x => x.pid === b.current);
   const myPos = b.queue.indexOf(pid);
   const pending = pendingBuzz === q.key && b.current !== pid && myPos < 0 && !b.locked.includes(pid);
@@ -402,5 +485,7 @@ setInterval(() => {
   // Out of time with something typed? Send it rather than lose it.
   const typed = $('#typeIn');
   if (typed && typed.value.trim() && deadline - performance.now() < 700) $('#typeForm').requestSubmit();
-  if (left === 0 && S?.phase === 'question') onState();
+  const typedBonus = $('#bonusIn');
+  if (typedBonus && typedBonus.value.trim() && deadline - performance.now() < 700) $('#bonusForm').requestSubmit();
+  if (left === 0 && (S?.phase === 'question' || S?.phase === 'bonus')) onState();
 }, 200);

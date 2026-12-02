@@ -6,7 +6,9 @@ A party trivia game for a TV/laptop and everyone's phones. Runs as a static site
 - **`host.html`** – log in, pick a trivia set, show the room code, run the game on the big screen.
 - **`admin.html`** – log in and build trivia sets: 4-choice, 2-choice, buzzer rounds, type-in answers (finish the lyrics / name the song / name the artist / anything) and slides, with pictures, backgrounds and music clips (uploaded audio or a YouTube link).
 
-Up to 20 players. Each gets their own named creature (101 original characters) and buzzer sound (83 to pick from). No two players can have the same one.
+Up to 20 players. Each takes a selfie when they join (it's their icon for the game) and picks a buzzer sound (83 to pick from, no two the same). The original creatures are still in the code: set `AVATARS` to `'creature'` in `js/config.js` to bring them back.
+
+Rounds: add a 🏁 Round in the editor. Points, speed and standings stay hidden until the end of each round, when the scoreboard shows. Bonus questions: any question can have one. Players who answer in time get it on their phone on the same countdown (in a buzzer round, whoever gets it right gets it). Music: questions with a song play it first, then show the question; the host can replay it. MP3s are best, because YouTube can put ads in front of a video. YouTube songs load in the background from the lobby so any ads play out before they're needed.
 
 Buzzer rounds: the first buzz plays that player's sound on the big screen and their phone. Press **Show Answer** (A), then **Correct** (C) or **Wrong** (W). Type-in answers are auto-marked: case, punctuation and "the" are ignored, and about one typo per 6 letters is allowed. The host can click any answer to flip it.
 
