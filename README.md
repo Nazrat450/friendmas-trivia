@@ -12,7 +12,7 @@ Buzzer rounds: the first buzz plays that player's sound on the big screen and th
 
 ## How it works
 
-- **Live game:** the host's browser is the game server. Phones connect straight to it over WebRTC using the free PeerJS broker. Nothing to set up.
+- **Live game:** the host's browser runs the game. The host screen and the phones all connect out to a small room server on Cloudflare (`room-server/`, free Workers plan), which passes messages between them, so players can join from any network. To change it: `cd room-server && npx wrangler deploy`.
 - **Saved trivia:** stored as encrypted files in `data/` (key derived from the admin password), so the public repo doesn't reveal answers. On the live site the admin page saves by committing to this repo through the GitHub API.
 - **Scoring:** a correct answer is worth `points + step × (number correct − speed rank)`. With 3 correct that's 130 / 120 / 110. A buzzer win counts as one correct answer (110). Points and step can be changed per question.
 
