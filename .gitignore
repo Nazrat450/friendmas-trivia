@@ -1,0 +1,6 @@
+CLAUDE.md
+.claude/
+__pycache__/
+*.log
+.DS_Store
+Thumbs.db

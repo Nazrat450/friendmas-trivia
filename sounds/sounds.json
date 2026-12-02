@@ -1,0 +1,500 @@
+[
+  {
+    "id": "air-horn",
+    "name": "Air Horn",
+    "emoji": "📯",
+    "file": "sounds/air-horn.mp3"
+  },
+  {
+    "id": "game-show-buzzer",
+    "name": "Game Show Buzzer",
+    "emoji": "🚨",
+    "file": "sounds/game-show-buzzer.mp3"
+  },
+  {
+    "id": "sad-sax",
+    "name": "Sad Sax",
+    "emoji": "🎷",
+    "file": "sounds/sad-sax.mp3"
+  },
+  {
+    "id": "clown-honk",
+    "name": "Clown Honk",
+    "emoji": "🤡",
+    "file": "sounds/clown-honk.mp3"
+  },
+  {
+    "id": "ba-dum-tss",
+    "name": "Ba-Dum-Tss",
+    "emoji": "😂",
+    "file": "sounds/ba-dum-tss.mp3"
+  },
+  {
+    "id": "boing",
+    "name": "Boing!",
+    "emoji": "🦘",
+    "file": "sounds/boing.mp3"
+  },
+  {
+    "id": "more-cowbell",
+    "name": "More Cowbell",
+    "emoji": "🤘",
+    "file": "sounds/more-cowbell.mp3"
+  },
+  {
+    "id": "quack",
+    "name": "Quack Quack",
+    "emoji": "🦆",
+    "file": "sounds/quack.mp3"
+  },
+  {
+    "id": "party-horn",
+    "name": "Party Horn",
+    "emoji": "🥳",
+    "file": "sounds/party-horn.mp3"
+  },
+  {
+    "id": "oogah-horn",
+    "name": "Oogah Horn",
+    "emoji": "🚗",
+    "file": "sounds/oogah-horn.mp3"
+  },
+  {
+    "id": "goat",
+    "name": "Silly Goat",
+    "emoji": "🐐",
+    "file": "sounds/goat.mp3"
+  },
+  {
+    "id": "rooster",
+    "name": "Rooster",
+    "emoji": "🐓",
+    "file": "sounds/rooster.mp3"
+  },
+  {
+    "id": "moo",
+    "name": "Moo",
+    "emoji": "🐄",
+    "file": "sounds/moo.mp3"
+  },
+  {
+    "id": "meow",
+    "name": "Meow",
+    "emoji": "🐱",
+    "file": "sounds/meow.mp3"
+  },
+  {
+    "id": "woof",
+    "name": "Woof",
+    "emoji": "🐶",
+    "file": "sounds/woof.mp3"
+  },
+  {
+    "id": "pew-pew",
+    "name": "Pew Pew",
+    "emoji": "👽",
+    "file": "sounds/pew-pew.mp3"
+  },
+  {
+    "id": "power-up",
+    "name": "Power Up",
+    "emoji": "🍄",
+    "file": "sounds/power-up.mp3"
+  },
+  {
+    "id": "bling",
+    "name": "Bling!",
+    "emoji": "🪙",
+    "file": "sounds/bling.mp3"
+  },
+  {
+    "id": "8-bit-fanfare",
+    "name": "8-Bit Fanfare",
+    "emoji": "👾",
+    "file": "sounds/8-bit-fanfare.mp3"
+  },
+  {
+    "id": "steel-drum",
+    "name": "Steel Drum",
+    "emoji": "🏝️",
+    "file": "sounds/steel-drum.mp3"
+  },
+  {
+    "id": "ready",
+    "name": "Ready!",
+    "emoji": "🙋",
+    "file": "sounds/ready.mp3"
+  },
+  {
+    "id": "go-go-go",
+    "name": "Go Go Go!",
+    "emoji": "🏃",
+    "file": "sounds/go-go-go.mp3"
+  },
+  {
+    "id": "fire-in-the-hole",
+    "name": "Fire in the Hole!",
+    "emoji": "💣",
+    "file": "sounds/fire-in-the-hole.mp3"
+  },
+  {
+    "id": "hotel-bell",
+    "name": "Ding Ding",
+    "emoji": "🛎️",
+    "file": "sounds/hotel-bell.mp3"
+  },
+  {
+    "id": "bike-bell",
+    "name": "Bike Bell",
+    "emoji": "🚲",
+    "file": "sounds/bike-bell.mp3"
+  },
+  {
+    "id": "gong",
+    "name": "Gong",
+    "emoji": "🐉",
+    "file": "sounds/gong.mp3"
+  },
+  {
+    "id": "champagne-pop",
+    "name": "Champagne Pop",
+    "emoji": "🍾",
+    "file": "sounds/champagne-pop.mp3"
+  },
+  {
+    "id": "kiss",
+    "name": "Mwah!",
+    "emoji": "💋",
+    "file": "sounds/kiss.mp3"
+  },
+  {
+    "id": "burp",
+    "name": "Burp",
+    "emoji": "🍺",
+    "file": "sounds/burp.mp3"
+  },
+  {
+    "id": "whoosh",
+    "name": "Whoosh",
+    "emoji": "💨",
+    "file": "sounds/whoosh.mp3"
+  },
+  {
+    "id": "magic-chimes",
+    "name": "Magic Chimes",
+    "emoji": "✨",
+    "file": "sounds/magic-chimes.mp3"
+  },
+  {
+    "id": "drum-roll",
+    "name": "Drum Roll",
+    "emoji": "🥁",
+    "file": "sounds/drum-roll.mp3"
+  },
+  {
+    "id": "electric-buzz",
+    "name": "Zzzt!",
+    "emoji": "⚡",
+    "file": "sounds/electric-buzz.mp3"
+  },
+  {
+    "id": "8-bit-jump",
+    "name": "8-Bit Jump",
+    "emoji": "🕹️",
+    "file": "sounds/8-bit-jump.mp3"
+  },
+  {
+    "id": "coin-grab",
+    "name": "Coin Grab",
+    "emoji": "💰",
+    "file": "sounds/coin-grab.mp3"
+  },
+  {
+    "id": "power-down",
+    "name": "Power Down",
+    "emoji": "🔋",
+    "file": "sounds/power-down.mp3"
+  },
+  {
+    "id": "game-over-tune",
+    "name": "Game Over Tune",
+    "emoji": "💀",
+    "file": "sounds/game-over-tune.mp3"
+  },
+  {
+    "id": "robot-game-over",
+    "name": "Robot: Game Over",
+    "emoji": "🤖",
+    "file": "sounds/robot-game-over.mp3"
+  },
+  {
+    "id": "beep-boop",
+    "name": "Beep Boop",
+    "emoji": "📟",
+    "file": "sounds/beep-boop.mp3"
+  },
+  {
+    "id": "arcade-bleep",
+    "name": "Arcade Bleep",
+    "emoji": "🎮",
+    "file": "sounds/arcade-bleep.mp3"
+  },
+  {
+    "id": "alien-chatter",
+    "name": "Alien Chatter",
+    "emoji": "🛸",
+    "file": "sounds/alien-chatter.mp3"
+  },
+  {
+    "id": "kaboom",
+    "name": "Kaboom",
+    "emoji": "💥",
+    "file": "sounds/kaboom.mp3"
+  },
+  {
+    "id": "warp-jump",
+    "name": "Warp Jump",
+    "emoji": "🌀",
+    "file": "sounds/warp-jump.mp3"
+  },
+  {
+    "id": "teleport",
+    "name": "Teleport",
+    "emoji": "🌌",
+    "file": "sounds/teleport.mp3"
+  },
+  {
+    "id": "laser-cannon",
+    "name": "Laser Cannon",
+    "emoji": "🔫",
+    "file": "sounds/laser-cannon.mp3"
+  },
+  {
+    "id": "charge-up",
+    "name": "Charge Up",
+    "emoji": "🔌",
+    "file": "sounds/charge-up.mp3"
+  },
+  {
+    "id": "force-field",
+    "name": "Force Field",
+    "emoji": "🛡️",
+    "file": "sounds/force-field.mp3"
+  },
+  {
+    "id": "sword-clash",
+    "name": "Sword Clash",
+    "emoji": "⚔️",
+    "file": "sounds/sword-clash.mp3"
+  },
+  {
+    "id": "magic-spell",
+    "name": "Magic Spell",
+    "emoji": "🪄",
+    "file": "sounds/magic-spell.mp3"
+  },
+  {
+    "id": "fight",
+    "name": "Fight!",
+    "emoji": "🥊",
+    "file": "sounds/fight.mp3"
+  },
+  {
+    "id": "combo-breaker",
+    "name": "Combo Breaker!",
+    "emoji": "👊",
+    "file": "sounds/combo-breaker.mp3"
+  },
+  {
+    "id": "flawless-victory",
+    "name": "Flawless Victory!",
+    "emoji": "🏆",
+    "file": "sounds/flawless-victory.mp3"
+  },
+  {
+    "id": "winner",
+    "name": "Winner!",
+    "emoji": "🥇",
+    "file": "sounds/winner.mp3"
+  },
+  {
+    "id": "sudden-death",
+    "name": "Sudden Death!",
+    "emoji": "☠️",
+    "file": "sounds/sudden-death.mp3"
+  },
+  {
+    "id": "level-up",
+    "name": "Level Up!",
+    "emoji": "⬆️",
+    "file": "sounds/level-up.mp3"
+  },
+  {
+    "id": "new-high-score",
+    "name": "New High Score!",
+    "emoji": "📈",
+    "file": "sounds/new-high-score.mp3"
+  },
+  {
+    "id": "hurry-up",
+    "name": "Hurry Up!",
+    "emoji": "⏰",
+    "file": "sounds/hurry-up.mp3"
+  },
+  {
+    "id": "ho-ho-ho",
+    "name": "Ho Ho Ho!",
+    "emoji": "🎅",
+    "file": "sounds/ho-ho-ho.mp3"
+  },
+  {
+    "id": "kazoo",
+    "name": "Kazoo",
+    "emoji": "🎶",
+    "file": "sounds/kazoo.mp3"
+  },
+  {
+    "id": "slide-whistle",
+    "name": "Slide Whistle",
+    "emoji": "🎢",
+    "file": "sounds/slide-whistle.mp3"
+  },
+  {
+    "id": "rubber-duck",
+    "name": "Rubber Duck",
+    "emoji": "🛁",
+    "file": "sounds/rubber-duck.mp3"
+  },
+  {
+    "id": "bloop",
+    "name": "Bloop",
+    "emoji": "🫧",
+    "file": "sounds/bloop.mp3"
+  },
+  {
+    "id": "balloon-pop",
+    "name": "Balloon Pop",
+    "emoji": "🎈",
+    "file": "sounds/balloon-pop.mp3"
+  },
+  {
+    "id": "referee-whistle",
+    "name": "Referee Whistle",
+    "emoji": "🟨",
+    "file": "sounds/referee-whistle.mp3"
+  },
+  {
+    "id": "wolf-whistle",
+    "name": "Wolf Whistle",
+    "emoji": "😍",
+    "file": "sounds/wolf-whistle.mp3"
+  },
+  {
+    "id": "crowd-cheer",
+    "name": "Crowd Cheer",
+    "emoji": "🙌",
+    "file": "sounds/crowd-cheer.mp3"
+  },
+  {
+    "id": "applause",
+    "name": "Applause",
+    "emoji": "👏",
+    "file": "sounds/applause.mp3"
+  },
+  {
+    "id": "boo",
+    "name": "Boo!",
+    "emoji": "👎",
+    "file": "sounds/boo.mp3"
+  },
+  {
+    "id": "bugle-call",
+    "name": "Bugle Call",
+    "emoji": "🎺",
+    "file": "sounds/bugle-call.mp3"
+  },
+  {
+    "id": "harmonica",
+    "name": "Harmonica",
+    "emoji": "🎵",
+    "file": "sounds/harmonica.mp3"
+  },
+  {
+    "id": "vuvuzela",
+    "name": "Vuvuzela",
+    "emoji": "⚽",
+    "file": "sounds/vuvuzela.mp3"
+  },
+  {
+    "id": "elephant",
+    "name": "Elephant",
+    "emoji": "🐘",
+    "file": "sounds/elephant.mp3"
+  },
+  {
+    "id": "horse",
+    "name": "Neigh",
+    "emoji": "🐴",
+    "file": "sounds/horse.mp3"
+  },
+  {
+    "id": "donkey",
+    "name": "Hee-Haw",
+    "emoji": "🫏",
+    "file": "sounds/donkey.mp3"
+  },
+  {
+    "id": "oink",
+    "name": "Oink Oink",
+    "emoji": "🐷",
+    "file": "sounds/oink.mp3"
+  },
+  {
+    "id": "owl",
+    "name": "Hoot Hoot",
+    "emoji": "🦉",
+    "file": "sounds/owl.mp3"
+  },
+  {
+    "id": "crow",
+    "name": "Caw!",
+    "emoji": "🐦",
+    "file": "sounds/crow.mp3"
+  },
+  {
+    "id": "cha-ching",
+    "name": "Cha-Ching",
+    "emoji": "💵",
+    "file": "sounds/cha-ching.mp3"
+  },
+  {
+    "id": "whip-crack",
+    "name": "Whip Crack",
+    "emoji": "🤠",
+    "file": "sounds/whip-crack.mp3"
+  },
+  {
+    "id": "sleigh-bells",
+    "name": "Sleigh Bells",
+    "emoji": "🦌",
+    "file": "sounds/sleigh-bells.mp3"
+  },
+  {
+    "id": "witch-cackle",
+    "name": "Witch Cackle",
+    "emoji": "🧙",
+    "file": "sounds/witch-cackle.mp3"
+  },
+  {
+    "id": "sneeze",
+    "name": "Achoo!",
+    "emoji": "🤧",
+    "file": "sounds/sneeze.mp3"
+  },
+  {
+    "id": "boxing-bell",
+    "name": "Boxing Bell",
+    "emoji": "🔔",
+    "file": "sounds/boxing-bell.mp3"
+  }
+]

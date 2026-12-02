@@ -1,0 +1,66 @@
+// Renders a question/slide for the big screen. Shared by the host and the admin preview.
+import { esc } from './util.js';
+
+export const SHAPES = ['▲', '◆', '●', '■'];
+export const TYPE_LABEL = { mc4: 'Multiple Choice', mc2: 'This or That', buzzer: 'Buzzer Round', type: 'Type Answer', slide: 'Slide' };
+export const CATEGORIES = { lyrics: 'Finish the Lyrics', song: 'Name the Song', artist: 'Name the Artist', custom: 'Type Your Answer' };
+
+export function optionCount(q) {
+  return q.type === 'mc2' ? 2 : q.type === 'mc4' ? 4 : 0;
+}
+
+export function tagLabel(q) {
+  if (q.type === 'type') return q.category === 'custom' ? (q.label || CATEGORIES.custom) : (CATEGORIES[q.category] || CATEGORIES.custom);
+  return TYPE_LABEL[q.type] || '';
+}
+
+// Accepted answers for a type-in question (one per line or separated by "|").
+export function acceptedAnswers(q) {
+  return String(q.answer || '').split(/\n|\|/).map(s => s.trim()).filter(Boolean);
+}
+
+// opts: { correct, pickersHTML, showAnswer, buzzHTML, footerHTML }
+export function stageHTML(q, opts = {}) {
+  if (q.type === 'slide') {
+    return `<div class="stage"><div class="slide-card pop-in">
+      ${q.text ? `<h1 class="slide-title display">${esc(q.text)}</h1>` : ''}
+      ${q.image ? `<img class="q-image" src="${esc(q.image)}" alt="">` : ''}
+      ${q.body ? `<div class="slide-body" style="margin-top:2vh">${esc(q.body)}</div>` : ''}
+    </div></div>`;
+  }
+  const n = optionCount(q);
+  const reveal = opts.correct !== undefined && opts.correct !== null;
+  const optsHTML = n ? `<div class="opts n${n}">${(q.options || []).slice(0, n).map((o, i) => `
+      <div class="opt o${i} slide-up ${reveal ? (i === opts.correct ? 'right' : 'wrong') : ''}" style="animation-delay:${.15 + i * .08}s">
+        <span class="shape">${SHAPES[i]}</span><span class="txt">${esc(o)}</span>
+        ${opts.pickersHTML?.[i] ? `<span class="pickers">${opts.pickersHTML[i]}</span>` : ''}
+      </div>`).join('')}</div>` : '';
+  const answerText = q.type === 'type' ? acceptedAnswers(q)[0] : q.answer;
+  const extra = (q.type === 'buzzer' || q.type === 'type')
+    ? `<div class="buzz-area" style="display:flex;flex-direction:column;align-items:center;gap:2vh;width:100%">${opts.showAnswer && answerText ? `<div class="answer-reveal pop-in">${esc(answerText)}</div>` : ''}${opts.buzzHTML || ''}</div>`
+    : '';
+  const lyric = q.type === 'type' && q.category === 'lyrics';
+  return `<div class="stage">
+    <div class="q-type-tag pop-in">${q.audio || q.youtube ? '🎵 ' : ''}${esc(tagLabel(q))}</div>
+    <div class="q-text pop-in ${lyric ? 'lyric' : ''}">${esc(q.text || (lyric ? 'Lyrics…' : 'Question text…'))}${lyric && !/(\.\.\.|…)\s*$/.test(q.text || '') ? ' <span class="blank">…</span>' : ''}</div>
+    ${q.image ? `<img class="q-image pop-in" src="${esc(q.image)}" alt="">` : ''}
+    ${optsHTML}
+    ${extra}
+    ${opts.footerHTML || ''}
+  </div>`;
+}
+
+// YouTube link -> { id, start } (start may also come from the question settings)
+export function parseYouTube(url) {
+  try {
+    const u = new URL(url);
+    let id = '';
+    if (u.hostname.includes('youtu.be')) id = u.pathname.slice(1);
+    else if (u.pathname.startsWith('/watch')) id = u.searchParams.get('v');
+    else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/shorts/')) id = u.pathname.split('/')[2];
+    const t = u.searchParams.get('t') || u.searchParams.get('start');
+    let start = 0;
+    if (t) { const m = String(t).match(/(?:(\d+)h)?(?:(\d+)m)?(\d+)s?/); if (m) start = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0); }
+    return id && /^[\w-]{6,}$/.test(id) ? { id, start } : null;
+  } catch { return null; }
+}

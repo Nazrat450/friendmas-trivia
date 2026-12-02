@@ -1,0 +1,548 @@
+import { DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, GITHUB_REPO } from './config.js';
+import { $, $$, esc, toast, rid, renderLogin, compressImage, applyBg, bgSwatchStyle, PRESETS, download } from './util.js';
+import * as store from './store.js';
+import { stageHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
+
+const app = $('#app');
+
+let Q = null;                 // quiz being edited
+let sel = 'settings';         // 'settings' or a question id
+let pending = new Map();      // media ref -> bytes, uploaded but not saved yet
+let origRefs = new Set();     // media refs as last saved (to delete unused ones)
+let dirty = false;
+let saving = false;
+
+(async function boot() {
+  await store.init();
+  if (await store.restoreSession()) showList();
+  else renderLogin(app, 'Admin', store.login, showList);
+})();
+
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && Q) { e.preventDefault(); save(); }
+});
+
+function topBar(extra = '') {
+  return `<div class="admin-top">
+    <span class="logo logo-sm">FriendMas Trivia</span>
+    <span class="who">Admin</span>
+    <div class="grow"></div>
+    ${extra}
+    <a class="btn btn-xs btn-cyan" href="host.html">🖥️ Host</a>
+    <button class="btn btn-xs btn-white" id="logoutBtn">Log out</button>
+  </div>`;
+}
+function wireTop() {
+  $('#logoutBtn').onclick = () => { if (dirty && !confirm('You have unsaved changes. Log out anyway?')) return; dirty = false; store.logout(); location.reload(); };
+}
+
+function backendNote() {
+  const b = store.getBackend();
+  if (b === 'local') return `<div class="card" style="background:#e2fbff;padding:12px 16px;box-shadow:var(--shadow-sm)">💾 <b>Local mode</b> — saves go straight into this project's <code>data/</code> folder. They go online when the site is pushed to GitHub.</div>`;
+  if (store.canSave()) return '';
+  return `<div class="card" style="background:var(--yellow)">
+    <h3 style="margin-top:0">One-time setup: let this site save to GitHub</h3>
+    <ol style="line-height:1.6;margin:0 0 12px;padding-left:20px;font-weight:500">
+      <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → new fine-grained token</a>.</li>
+      <li>Name it anything, set expiration as long as you like.</li>
+      <li><b>Repository access:</b> Only select repositories → <code>${esc(GITHUB_REPO)}</code>.</li>
+      <li><b>Permissions → Repository → Contents:</b> Read and write.</li>
+      <li>Generate it and paste it below. It's stored in the repo encrypted with your password, so any computer you log in from can save.</li>
+    </ol>
+    <div class="row wrap"><input class="input grow" id="tokenIn" placeholder="github_pat_…" style="min-width:220px"><button class="btn btn-sm btn-green" id="tokenBtn">Connect</button></div>
+  </div>`;
+}
+function wireBackendNote() {
+  const btn = $('#tokenBtn');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const t = $('#tokenIn').value.trim();
+    if (!t) return;
+    btn.disabled = true; btn.textContent = 'Connecting…';
+    try { await store.connectGitHub(t); toast('Connected! Saving works from any computer now.'); showList(); }
+    catch (e) { toast(e.message, 6000); btn.disabled = false; btn.textContent = 'Connect'; }
+  };
+}
+
+// ============================================================ list
+async function showList() {
+  Q = null; dirty = false;
+  app.innerHTML = `<div class="admin">${topBar()}<div class="admin-body"><h2 style="color:#fff">Loading…</h2></div></div>`;
+  wireTop();
+  let list = [];
+  try { list = await store.listQuizzes(); } catch (e) { toast(e.message, 6000); }
+  $('.admin-body').innerHTML = `<div style="max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:18px">
+    ${backendNote()}
+    <div class="row wrap">
+      <h1 class="display" style="margin:0;font-size:44px">Your Trivia</h1>
+      <div class="grow"></div>
+      <label class="btn btn-sm btn-white" style="cursor:pointer">⬆️ Import<input type="file" id="importIn" accept=".json,application/json" hidden></label>
+      <button class="btn btn-sm btn-pink" id="newBtn">＋ New Trivia</button>
+    </div>
+    ${list.length ? `<div class="quiz-grid">${list.map(m => `
+      <div class="quiz-card" style="cursor:default">
+        <div class="swatch ${m.bg?.kind === 'preset' ? 'bg-preset-' + esc(m.bg.value) : 'bg-preset-party'}" style="${bgSwatchStyle(m.bg)}"></div>
+        <h3>${esc(m.title)}</h3>
+        <div class="meta">${m.count} question${m.count === 1 ? '' : 's'} · ${m.updatedAt ? new Date(m.updatedAt).toLocaleDateString() : ''}</div>
+        <div class="row wrap" style="gap:6px;margin-top:auto">
+          <button class="btn btn-xs" data-edit="${esc(m.id)}">✏️ Edit</button>
+          <button class="btn btn-xs btn-white" data-dup="${esc(m.id)}">Duplicate</button>
+          <button class="btn btn-xs btn-white" data-exp="${esc(m.id)}">Export</button>
+          <button class="btn btn-xs btn-red" data-del="${esc(m.id)}">Delete</button>
+        </div>
+      </div>`).join('')}</div>`
+    : `<div class="card center"><h2>No trivia yet</h2><p>Hit <b>＋ New Trivia</b> to make your first one.</p></div>`}
+  </div>`;
+  wireBackendNote();
+  $('#newBtn').onclick = () => openEditor(newQuiz());
+  $('#importIn').onchange = e => importFile(e.target.files[0]);
+  $$('[data-edit]').forEach(b => b.onclick = async () => {
+    try { openEditor(await store.getQuiz(b.dataset.edit), true); } catch (e) { toast(e.message); }
+  });
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    const m = list.find(x => x.id === b.dataset.del);
+    if (!confirm(`Delete "${m.title}"? This can't be undone.`)) return;
+    b.disabled = true;
+    try { await store.deleteQuiz(m.id); toast('Deleted'); showList(); } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  $$('[data-dup]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const q = await store.getQuiz(b.dataset.dup);
+      const copy = await reMedia(JSON.parse(JSON.stringify(q)));
+      copy.id = rid(10); copy.title = (q.title || 'Untitled') + ' (copy)';
+      const pend = copy._pending;
+      delete copy._pending;
+      await store.saveQuiz(copy, pend);
+      toast('Duplicated'); showList();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  $$('[data-exp]').forEach(b => b.onclick = () => exportQuiz(b.dataset.exp));
+}
+
+function newQuiz() {
+  return { id: rid(10), title: 'New Trivia', bg: { kind: 'preset', value: 'party' }, time: DEFAULT_TIME, questions: [newQuestion('mc4')], createdAt: Date.now() };
+}
+function newQuestion(type) {
+  const base = { id: rid(8), type, text: '', image: '', bg: null };
+  if (type === 'mc4') return { ...base, options: ['', '', '', ''], correct: 0, time: Q?.time ?? DEFAULT_TIME, points: DEFAULT_POINTS, step: DEFAULT_STEP };
+  if (type === 'mc2') return { ...base, options: ['True', 'False'], correct: 0, time: Q?.time ?? DEFAULT_TIME, points: DEFAULT_POINTS, step: DEFAULT_STEP };
+  if (type === 'buzzer') return { ...base, answer: '', time: 0, points: DEFAULT_POINTS, step: DEFAULT_STEP, penalty: 0 };
+  if (type === 'type') return { ...base, category: 'custom', label: '', answer: '', time: 30, points: DEFAULT_POINTS, step: DEFAULT_STEP };
+  return { ...base, body: '' };
+}
+
+// ---------- import / export (images are embedded as data URLs) ----------
+const blobToDataURL = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+const dataURLToBytes = async url => new Uint8Array(await (await fetch(url)).arrayBuffer());
+
+// Gives every media ref in a quiz a fresh copy (so two quizzes never share files).
+async function reMedia(q) {
+  q._pending = new Map();
+  const map = new Map();
+  for (const ref of store.mediaRefs(q)) {
+    const url = await store.mediaURL(ref);
+    if (!url) continue;
+    const blob = await (await fetch(url)).blob();
+    const nref = store.newMediaRef(blob.type);
+    q._pending.set(nref, new Uint8Array(await blob.arrayBuffer()));
+    store.registerLocalMedia(nref, blob);
+    map.set(ref, nref);
+  }
+  swapRefs(q, v => map.get(v) ?? v);
+  return q;
+}
+function swapRefs(q, fn) {
+  if (q.bg) q.bg.value = fn(q.bg.value);
+  (q.questions || []).forEach(x => { x.image = fn(x.image); x.audio = fn(x.audio); if (x.bg) x.bg.value = fn(x.bg.value); });
+}
+
+async function exportQuiz(id) {
+  try {
+    const q = await store.getQuiz(id);
+    const urls = {};
+    for (const ref of store.mediaRefs(q)) {
+      const u = await store.mediaURL(ref);
+      if (u) urls[ref] = await blobToDataURL(await (await fetch(u)).blob());
+    }
+    swapRefs(q, v => urls[v] ?? v);
+    download(`${(q.title || 'trivia').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.json`, JSON.stringify({ friendmasTrivia: 1, quiz: q }));
+  } catch (e) { toast(e.message); }
+}
+
+async function importFile(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const q = data.quiz || data;
+    if (!Array.isArray(q.questions)) throw new Error('That file is not a trivia export');
+    q.id = rid(10);
+    const pend = new Map();
+    const conv = new Map();
+    const vals = [q.bg?.value, ...q.questions.flatMap(x => [x.image, x.audio, x.bg?.value])];
+    for (const v of vals) {
+      if (typeof v === 'string' && /^data:(image|audio)\//.test(v) && !conv.has(v)) {
+        const mime = v.slice(5, v.indexOf(';'));
+        const ref = store.newMediaRef(mime);
+        pend.set(ref, await dataURLToBytes(v));
+        store.registerLocalMedia(ref, new Blob([pend.get(ref)], { type: mime }));
+        conv.set(v, ref);
+      }
+    }
+    swapRefs(q, v => conv.get(v) ?? v);
+    q.questions.forEach(x => { x.id = x.id || rid(8); });
+    await store.saveQuiz(q, pend);
+    toast(`Imported "${q.title}"`);
+    showList();
+  } catch (e) { toast('Import failed: ' + e.message, 5000); }
+}
+
+// ============================================================ editor
+function openEditor(quiz, existing = false) {
+  if (!quiz) return toast('Could not open that trivia');
+  Q = quiz;
+  Q.questions = Q.questions || [];
+  pending = new Map();
+  origRefs = existing ? store.mediaRefs(Q) : new Set();
+  sel = Q.questions[0]?.id || 'settings';
+  dirty = !existing;
+  app.innerHTML = `<div class="admin">${topBar(`<span class="save-state" id="saveState"></span><button class="btn btn-xs btn-green" id="saveBtn">💾 Save</button>`)}
+    <div class="admin-body"><div class="editor">
+      <div class="card q-list" id="qList"></div>
+      <div class="q-edit" id="qEdit"></div>
+    </div></div></div>`;
+  wireTop();
+  $('#saveBtn').onclick = save;
+  $('.admin-top .logo').style.cursor = 'pointer';
+  $('.admin-top .logo').onclick = () => { if (!dirty || confirm('Leave without saving?')) { dirty = false; showList(); } };
+  if (store.getBackend() === 'github' && !store.canSave()) toast('Connect GitHub on the list page before saving', 5000);
+  renderList();
+  renderEdit();
+  setSaveState();
+}
+
+function setSaveState(text) {
+  const el = $('#saveState');
+  if (!el) return;
+  el.className = 'save-state ' + (text === 'error' ? 'bad' : saving ? '' : dirty ? 'dirty' : 'ok');
+  el.textContent = text === 'error' ? 'Save failed' : saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All saved ✓';
+}
+function touch() { dirty = true; setSaveState(); }
+
+async function save() {
+  if (saving || !Q) return;
+  saving = true; setSaveState();
+  $('#saveBtn').disabled = true;
+  try {
+    await store.saveQuiz(Q, pending, origRefs);
+    pending = new Map();
+    origRefs = store.mediaRefs(Q);
+    dirty = false;
+    saving = false;
+    setSaveState();
+    toast(store.getBackend() === 'github' ? 'Saved to GitHub ✓' : 'Saved ✓');
+  } catch (e) {
+    saving = false;
+    setSaveState('error');
+    toast(e.message, 6000);
+  }
+  $('#saveBtn').disabled = false;
+}
+
+const qById = id => Q.questions.find(q => q.id === id);
+
+function renderList() {
+  const el = $('#qList');
+  let n = 0;
+  el.innerHTML = `
+    <div class="q-item ${sel === 'settings' ? 'sel' : ''}" data-sel="settings">⚙️ <span class="tt">${esc(Q.title || 'Untitled')}</span></div>
+    <div class="items" id="items">${Q.questions.map((q, i) => {
+      const label = q.type === 'slide' ? '—' : ++n;
+      return `<div class="q-item ${sel === q.id ? 'sel' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
+        <span class="num">${label}</span><span class="tt">${esc(q.text || (q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
+        <span class="type-badge ${q.type}">${q.audio || q.youtube ? '🎵' : ''}${{ mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
+      </div>`;
+    }).join('')}</div>
+    <div class="small-note" style="font-weight:700">Add:</div>
+    <div class="row wrap" style="gap:6px">
+      <button class="btn btn-xs btn-cyan" data-add="mc4">＋ 4 Choice</button>
+      <button class="btn btn-xs btn-purple" data-add="mc2">＋ 2 Choice</button>
+      <button class="btn btn-xs btn-red" data-add="buzzer">＋ Buzzer</button>
+      <button class="btn btn-xs btn-green" data-add="type">＋ Type Answer</button>
+      <button class="btn btn-xs" data-add="slide" style="background:var(--orange)">＋ Slide</button>
+    </div>
+    <div class="small-note">${Q.questions.filter(q => q.type !== 'slide').length} questions · drag to reorder</div>`;
+  $$('[data-sel]', el).forEach(it => it.onclick = () => { sel = it.dataset.sel; renderList(); renderEdit(); });
+  $$('[data-add]', el).forEach(b => b.onclick = () => {
+    const q = newQuestion(b.dataset.add);
+    const at = Q.questions.findIndex(x => x.id === sel);
+    Q.questions.splice(at >= 0 ? at + 1 : Q.questions.length, 0, q);
+    sel = q.id; touch(); renderList(); renderEdit();
+    setTimeout(() => $('#qText')?.focus(), 30);
+  });
+  // drag to reorder
+  let dragIdx = null;
+  $$('#items .q-item', el).forEach(it => {
+    it.addEventListener('dragstart', e => { dragIdx = +it.dataset.idx; it.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    it.addEventListener('dragend', () => it.classList.remove('dragging'));
+    it.addEventListener('dragover', e => { e.preventDefault(); it.classList.add('drop-above'); });
+    it.addEventListener('dragleave', () => it.classList.remove('drop-above'));
+    it.addEventListener('drop', e => {
+      e.preventDefault();
+      it.classList.remove('drop-above');
+      const to = +it.dataset.idx;
+      if (dragIdx === null || dragIdx === to) return;
+      const [m] = Q.questions.splice(dragIdx, 1);
+      Q.questions.splice(to > dragIdx ? to - 1 : to, 0, m);
+      dragIdx = null; touch(); renderList();
+    });
+  });
+  $('#items').addEventListener('dragover', e => e.preventDefault());
+  $('#items').addEventListener('drop', e => {
+    if (e.target.id !== 'items' || dragIdx === null) return;
+    const [m] = Q.questions.splice(dragIdx, 1);
+    Q.questions.push(m); dragIdx = null; touch(); renderList();
+  });
+}
+
+// ---------- background + image pickers ----------
+function bgPickerHTML(bg, allowDefault) {
+  const k = bg?.kind || (allowDefault ? 'default' : 'preset');
+  return `<div class="bg-picker">
+    <div class="preset-row">
+      ${allowDefault ? `<div class="preset-sw none ${k === 'default' ? 'sel' : ''}" data-bg="default" title="Use the trivia's default background"></div>` : ''}
+      ${PRESETS.map(p => `<div class="preset-sw bg-preset-${p} ${k === 'preset' && bg.value === p ? 'sel' : ''}" data-bg="preset:${p}" title="${p}"></div>`).join('')}
+      <label class="preset-sw ${k === 'color' ? 'sel' : ''}" title="Solid colour" style="background:${k === 'color' ? esc(bg.value) : 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)'};overflow:hidden">
+        <input type="color" data-bgcolor value="${k === 'color' ? esc(bg.value) : '#5b2bd1'}" style="opacity:0;width:100%;height:100%;cursor:pointer">
+      </label>
+    </div>
+    <div class="row wrap">
+      <label class="btn btn-xs btn-white" style="cursor:pointer">🖼️ Upload image<input type="file" accept="image/*" data-bgfile hidden></label>
+      <input class="input" data-bgurl placeholder="…or paste an image link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${k === 'image' && !String(bg.value).startsWith('media:') ? esc(bg.value) : ''}">
+      ${k === 'image' ? `<span class="img-thumb" data-bgthumb></span>` : ''}
+    </div>
+  </div>`;
+}
+function wireBgPicker(root, get, set) {
+  $$('[data-bg]', root).forEach(sw => sw.onclick = () => {
+    const v = sw.dataset.bg;
+    set(v === 'default' ? null : { kind: 'preset', value: v.split(':')[1] });
+  });
+  $('[data-bgcolor]', root).oninput = e => set({ kind: 'color', value: e.target.value }, true);
+  $('[data-bgcolor]', root).onchange = e => set({ kind: 'color', value: e.target.value });
+  $('[data-bgfile]', root).onchange = async e => {
+    const ref = await upload(e.target.files[0], 1920);
+    if (ref) set({ kind: 'image', value: ref });
+  };
+  $('[data-bgurl]', root).onchange = e => { const u = e.target.value.trim(); if (u) set({ kind: 'image', value: u }); };
+  const th = $('[data-bgthumb]', root);
+  if (th) store.mediaURL(get()?.value).then(u => { th.style.backgroundImage = `url("${u}")`; });
+}
+
+async function upload(file, maxDim) {
+  if (!file) return null;
+  try {
+    const dataURL = await compressImage(file, maxDim);
+    const mime = dataURL.slice(5, dataURL.indexOf(';'));
+    const bytes = await dataURLToBytes(dataURL);
+    const ref = store.newMediaRef(mime);
+    pending.set(ref, bytes);
+    store.registerLocalMedia(ref, new Blob([bytes], { type: mime }));
+    return ref;
+  } catch { toast("Couldn't read that image"); return null; }
+}
+
+// ---------- settings + question editors ----------
+function renderEdit() {
+  const el = $('#qEdit');
+  if (sel === 'settings' || !qById(sel)) {
+    sel = 'settings';
+    el.innerHTML = `<div class="card quiz-settings">
+        <h2 style="margin:0">Trivia settings</h2>
+        <div><label class="lbl">Title</label><input class="input" id="qzTitle" value="${esc(Q.title)}" maxlength="80"></div>
+        <div class="form-grid">
+          <div><label class="lbl">Default time per question (sec)</label><input class="input" id="qzTime" type="number" min="5" max="300" value="${esc(Q.time ?? DEFAULT_TIME)}"></div>
+        </div>
+        <div><label class="lbl">Default background</label><div id="qzBg">${bgPickerHTML(Q.bg, false)}</div></div>
+        <div class="row wrap">
+          <button class="btn btn-sm btn-white" id="applyTime">Apply this time to all multiple-choice questions</button>
+        </div>
+      </div>
+      <div class="card"><label class="lbl">Preview</label>${previewShell()}</div>`;
+    $('#qzTitle').oninput = e => { Q.title = e.target.value; touch(); $('#qList .q-item .tt').textContent = Q.title || 'Untitled'; };
+    $('#qzTime').oninput = e => { Q.time = Number(e.target.value) || DEFAULT_TIME; touch(); };
+    $('#applyTime').onclick = () => { Q.questions.forEach(q => { if (optionCount(q)) q.time = Q.time; }); touch(); toast('Updated all multiple-choice timers'); };
+    wireBgPicker($('#qzBg'), () => Q.bg, (bg, live) => { Q.bg = bg; touch(); if (!live) renderEdit(); else drawPreview(); });
+    drawPreview();
+    return;
+  }
+
+  const q = qById(sel);
+  const idx = Q.questions.indexOf(q);
+  const n = optionCount(q);
+  el.innerHTML = `<div class="card" style="display:flex;flex-direction:column;gap:14px">
+      <div class="row wrap">
+        <div class="type-pick">${['mc4', 'mc2', 'buzzer', 'type', 'slide'].map(t => `<button data-type="${t}" class="${q.type === t ? 'sel' : ''}">${TYPE_LABEL[t]}</button>`).join('')}</div>
+        <div class="grow"></div>
+        <button class="btn btn-xs btn-white" id="upBtn" ${idx === 0 ? 'disabled' : ''}>↑</button>
+        <button class="btn btn-xs btn-white" id="downBtn" ${idx === Q.questions.length - 1 ? 'disabled' : ''}>↓</button>
+        <button class="btn btn-xs btn-white" id="dupBtn">Duplicate</button>
+        <button class="btn btn-xs btn-red" id="delBtn">Delete</button>
+      </div>
+      <div><label class="lbl">${q.type === 'slide' ? 'Slide title' : 'Question'}</label>
+        <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
+      ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>` : ''}
+      ${n ? `<div><label class="lbl">Answers — tick the correct one</label><div style="display:flex;flex-direction:column;gap:8px">
+        ${q.options.slice(0, n).map((o, i) => `<div class="opt-edit">
+          <span class="sw o${i}">${SHAPES[i]}</span>
+          <input class="input" data-opt="${i}" value="${esc(o)}" placeholder="Answer ${'ABCD'[i]}">
+          <label class="cor"><input type="radio" name="cor" data-cor="${i}" ${Number(q.correct) === i ? 'checked' : ''}> Correct</label>
+        </div>`).join('')}</div>
+        ${q.type === 'mc2' ? `<div class="row" style="margin-top:8px;gap:6px"><button class="btn btn-xs btn-white" data-fill="True|False">True / False</button><button class="btn btn-xs btn-white" data-fill="Yes|No">Yes / No</button><button class="btn btn-xs btn-white" data-fill="Real|Fake">Real / Fake</button></div>` : ''}
+      </div>` : ''}
+      ${q.type === 'buzzer' ? `<div><label class="lbl">Correct answer — when someone buzzes you press "Show Answer", then mark them right or wrong</label><input class="input" id="qAnswer" value="${esc(q.answer || '')}" placeholder="The correct answer"></div>` : ''}
+      ${q.type === 'type' ? `<div class="form-grid">
+          <div><label class="lbl">Kind of question</label><select class="input" id="qCat">${Object.entries(CATEGORIES).map(([k, v]) => `<option value="${k}" ${q.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+          ${q.category === 'custom' ? `<div><label class="lbl">Label on screen</label><input class="input" id="qLabel" value="${esc(q.label || '')}" placeholder="Type Your Answer"></div>` : ''}
+        </div>
+        <div><label class="lbl">Correct answer${q.category === 'lyrics' ? ' (the next line)' : ''} — add alternatives on new lines</label>
+          <textarea class="input" id="qAnswer" rows="2" placeholder="${q.category === 'lyrics' ? 'never gonna let you down' : q.category === 'artist' ? 'Queen' : q.category === 'song' ? 'Bohemian Rhapsody' : 'The correct answer'}">${esc(q.answer || '')}</textarea>
+          <div class="small-note">Players type their answer. Capitals, punctuation and "the" don't matter, and the odd typo is OK (about 1 per 6 letters) — but it has to be mostly right. While hosting you can click any answer to mark it right or wrong.</div></div>` : ''}
+      ${q.type !== 'slide' ? `<div class="form-grid">
+        <div><label class="lbl">Time limit (sec${q.type === 'buzzer' ? ', 0 = none' : ''})</label><input class="input" type="number" min="0" max="600" data-num="time" value="${esc(q.time ?? '')}"></div>
+        <div><label class="lbl">Points for correct</label><input class="input" type="number" min="0" data-num="points" value="${esc(q.points ?? DEFAULT_POINTS)}"></div>
+        <div><label class="lbl">Speed bonus step</label><input class="input" type="number" min="0" data-num="step" value="${esc(q.step ?? DEFAULT_STEP)}"></div>
+        ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
+      </div>
+      <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
+      ${q.type !== 'slide' ? `<div><label class="lbl">🎵 Music clip (optional) — plays on the host screen</label>
+        <div class="row wrap">
+          <label class="btn btn-xs btn-white" style="cursor:pointer">🎵 Upload audio<input type="file" accept="audio/*" id="audFile" hidden></label>
+          <input class="input" id="ytUrl" placeholder="…or paste a YouTube link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${esc(q.youtube || '')}">
+          ${q.audio ? `<span class="small-note" style="opacity:1;font-weight:700">✔ Audio uploaded</span>` : ''}
+          ${q.audio || q.youtube ? `<button class="btn btn-xs btn-white" id="clipTest">▶ Test</button><button class="btn btn-xs btn-red" id="clipDel">Remove</button>` : ''}
+        </div>
+        ${q.audio || q.youtube ? `<div class="row wrap" style="margin-top:8px">
+          <label class="small-note" style="opacity:1;font-weight:700">Start at (sec) <input class="input" type="number" min="0" data-num="clipStart" value="${esc(q.clipStart ?? '')}" style="width:90px;padding:6px 8px;font-size:15px"></label>
+          <label class="small-note" style="opacity:1;font-weight:700">Play for (sec, blank = all) <input class="input" type="number" min="0" data-num="clipLen" value="${esc(q.clipLen ?? '')}" style="width:90px;padding:6px 8px;font-size:15px"></label>
+          ${q.youtube ? `<label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="showVid" ${q.showVideo ? 'checked' : ''}> Show the video (otherwise audio only)</label>` : ''}
+        </div>` : ''}
+        <audio id="clipPlayer" hidden></audio>
+      </div>` : ''}
+      <div><label class="lbl">Picture (optional)</label>
+        <div class="row wrap">
+          <label class="btn btn-xs btn-white" style="cursor:pointer">🖼️ Upload<input type="file" accept="image/*" id="imgFile" hidden></label>
+          <input class="input" id="imgUrl" placeholder="…or paste an image link" style="font-size:14px;padding:6px 10px;max-width:320px" value="${q.image && !q.image.startsWith('media:') ? esc(q.image) : ''}">
+          ${q.image ? `<span class="img-thumb" id="imgThumb" style="background-size:contain"></span><button class="btn btn-xs btn-red" id="imgDel">Remove</button>` : ''}
+        </div></div>
+      <div><label class="lbl">Background</label><div id="qBg">${bgPickerHTML(q.bg, true)}</div></div>
+    </div>
+    <div class="card"><label class="lbl">Big-screen preview</label>${previewShell()}</div>`;
+
+  const rerender = () => { touch(); renderList(); renderEdit(); };
+  $$('[data-type]').forEach(b => b.onclick = () => {
+    const t = b.dataset.type;
+    if (t === q.type) return;
+    const fresh = newQuestion(t);
+    const keep = { id: q.id, text: q.text, image: q.image, bg: q.bg };
+    if ((t === 'mc4' || t === 'mc2') && q.options) {
+      fresh.options = t === 'mc4' ? [...q.options, '', '', '', ''].slice(0, 4) : q.options.slice(0, 2);
+      fresh.correct = Math.min(Number(q.correct) || 0, optionCount(fresh) - 1);
+      fresh.time = q.time ?? fresh.time; fresh.points = q.points ?? fresh.points; fresh.step = q.step ?? fresh.step;
+    }
+    if ((t === 'buzzer' || t === 'type') && q.options) fresh.answer = q.options[Number(q.correct) || 0] || '';
+    if ((t === 'buzzer' || t === 'type') && q.answer) fresh.answer = t === 'buzzer' ? String(q.answer).split('\n')[0] : q.answer;
+    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo });
+    Object.keys(q).forEach(k => delete q[k]);
+    Object.assign(q, fresh, keep);
+    rerender();
+  });
+  $('#qText').oninput = e => { q.text = e.target.value; touch(); const t = $(`#qList [data-sel="${q.id}"] .tt`); if (t) t.textContent = q.text || 'Untitled question'; drawPreview(); };
+  $('#qBody') && ($('#qBody').oninput = e => { q.body = e.target.value; touch(); drawPreview(); });
+  $('#qAnswer') && ($('#qAnswer').oninput = e => { q.answer = e.target.value; touch(); drawPreview(); });
+  $$('[data-opt]').forEach(inp => inp.oninput = () => { q.options[+inp.dataset.opt] = inp.value; touch(); drawPreview(); });
+  $$('[data-cor]').forEach(r => r.onchange = () => { q.correct = +r.dataset.cor; touch(); drawPreview(); });
+  $$('[data-fill]').forEach(b => b.onclick = () => { q.options = b.dataset.fill.split('|'); rerender(); });
+  $$('[data-num]').forEach(inp => inp.oninput = () => { const v = inp.value === '' ? null : Number(inp.value); q[inp.dataset.num] = v; touch(); });
+  $('#qCat') && ($('#qCat').onchange = e => { q.category = e.target.value; rerender(); });
+  $('#qLabel') && ($('#qLabel').oninput = e => { q.label = e.target.value; touch(); drawPreview(); });
+  $('#audFile') && ($('#audFile').onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (f.size > 8e6) return toast('That audio file is over 8 MB — trim it to a short clip first', 5000);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const ref = store.newMediaRef(f.type || 'audio/mpeg');
+    pending.set(ref, bytes);
+    store.registerLocalMedia(ref, new Blob([bytes], { type: f.type || 'audio/mpeg' }));
+    q.audio = ref; q.youtube = '';
+    rerender();
+  });
+  $('#ytUrl') && ($('#ytUrl').onchange = e => {
+    const u = e.target.value.trim();
+    if (u && !parseYouTube(u)) return toast("That doesn't look like a YouTube video link");
+    q.youtube = u;
+    if (u) q.audio = '';
+    const yt = u && parseYouTube(u);
+    if (yt?.start && !q.clipStart) q.clipStart = yt.start;
+    rerender();
+  });
+  $('#showVid') && ($('#showVid').onchange = e => { q.showVideo = e.target.checked; touch(); });
+  $('#clipDel') && ($('#clipDel').onclick = () => { q.audio = ''; q.youtube = ''; rerender(); });
+  $('#clipTest') && ($('#clipTest').onclick = async () => {
+    const start = Number(q.clipStart) || 0, len = Number(q.clipLen) || 0;
+    if (q.audio) {
+      const a = $('#clipPlayer');
+      if (!a.paused) { a.pause(); return; }
+      a.src = await store.mediaURL(q.audio);
+      a.onloadedmetadata = () => { a.currentTime = start; a.play(); };
+      if (len) setTimeout(() => a.pause(), len * 1000 + 600);
+    } else {
+      const yt = parseYouTube(q.youtube);
+      if (yt) window.open(`https://www.youtube.com/watch?v=${yt.id}&t=${start || yt.start}s`, '_blank');
+    }
+  });
+  $('#imgFile').onchange = async e => { const ref = await upload(e.target.files[0], 1600); if (ref) { q.image = ref; rerender(); } };
+  $('#imgUrl').onchange = e => { q.image = e.target.value.trim(); rerender(); };
+  $('#imgDel') && ($('#imgDel').onclick = () => { q.image = ''; rerender(); });
+  $('#imgThumb') && store.mediaURL(q.image).then(u => { $('#imgThumb') && ($('#imgThumb').style.backgroundImage = `url("${u}")`); });
+  wireBgPicker($('#qBg'), () => q.bg, (bg, live) => { q.bg = bg; touch(); if (!live) renderEdit(); else drawPreview(); });
+  $('#upBtn').onclick = () => { Q.questions.splice(idx, 1); Q.questions.splice(idx - 1, 0, q); rerender(); };
+  $('#downBtn').onclick = () => { Q.questions.splice(idx, 1); Q.questions.splice(idx + 1, 0, q); rerender(); };
+  $('#dupBtn').onclick = () => { const c = JSON.parse(JSON.stringify(q)); c.id = rid(8); Q.questions.splice(idx + 1, 0, c); sel = c.id; rerender(); };
+  $('#delBtn').onclick = () => {
+    if ((q.text || q.options?.some(Boolean)) && !confirm('Delete this question?')) return;
+    Q.questions.splice(idx, 1);
+    sel = Q.questions[Math.min(idx, Q.questions.length - 1)]?.id || 'settings';
+    rerender();
+  };
+  drawPreview();
+}
+
+function previewShell() {
+  return `<div class="preview-box" id="pv"><div class="bg-layer" id="pvBg"></div><div class="preview-scale" id="pvStage"></div></div>
+    <div class="row" style="margin-top:8px;gap:8px"><label class="row small-note" style="gap:6px;font-weight:700;cursor:pointer;opacity:1"><input type="checkbox" id="pvReveal"> Show answer</label></div>`;
+}
+
+let pvSeq = 0;
+async function drawPreview() {
+  const box = $('#pv');
+  if (!box) return;
+  const seq = ++pvSeq;
+  const q = sel === 'settings' ? null : qById(sel);
+  const reveal = $('#pvReveal')?.checked;
+  const bg = q?.bg?.kind ? q.bg : Q.bg;
+  const bgURL = bg?.kind === 'image' ? await store.mediaURL(bg.value) : null;
+  const img = q?.image ? await store.mediaURL(q.image) : '';
+  if (seq !== pvSeq) return;
+  applyBg($('#pvBg'), bgURL !== null ? { kind: 'image', value: bgURL } : bg);
+  const stage = $('#pvStage');
+  stage.innerHTML = q
+    ? stageHTML({ ...q, image: img }, { correct: reveal && optionCount(q) ? Number(q.correct) || 0 : undefined, showAnswer: reveal })
+    : `<div class="stage"><h1 class="logo" style="font-size:110px">FriendMas<span class="l2">Trivia</span></h1><div class="display" style="font-size:60px">${esc(Q.title)}</div></div>`;
+  const fit = () => { stage.style.transform = `scale(${box.clientWidth / 1600})`; };
+  fit();
+  if (!box._ro) { box._ro = new ResizeObserver(fit); box._ro.observe(box); }
+  const cb = $('#pvReveal');
+  if (cb && !cb._wired) { cb._wired = true; cb.onchange = drawPreview; }
+}

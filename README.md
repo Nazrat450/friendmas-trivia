@@ -1,0 +1,38 @@
+# FriendMas Trivia
+
+A party trivia game for a TV/laptop and everyone's phones. Runs as a static site (GitHub Pages).
+
+- **`/`** – players join on their phones with the room code, get a creature, and pick a buzzer sound.
+- **`host.html`** – log in, pick a trivia set, show the room code, run the game on the big screen.
+- **`admin.html`** – log in and build trivia sets: 4-choice, 2-choice, buzzer rounds, type-in answers (finish the lyrics / name the song / name the artist / anything) and slides, with pictures, backgrounds and music clips (uploaded audio or a YouTube link).
+
+Up to 20 players. Each gets their own named creature (101 original characters) and buzzer sound (83 to pick from). No two players can have the same one.
+
+Buzzer rounds: the first buzz plays that player's sound on the big screen and their phone. Press **Show Answer** (A), then **Correct** (C) or **Wrong** (W). Type-in answers are auto-marked: case, punctuation and "the" are ignored, and about one typo per 6 letters is allowed. The host can click any answer to flip it.
+
+## How it works
+
+- **Live game:** the host's browser is the game server. Phones connect straight to it over WebRTC using the free PeerJS broker. Nothing to set up.
+- **Saved trivia:** stored as encrypted files in `data/` (key derived from the admin password), so the public repo doesn't reveal answers. On the live site the admin page saves by committing to this repo through the GitHub API.
+- **Scoring:** a correct answer is worth `points + step × (number correct − speed rank)`. With 3 correct that's 130 / 120 / 110. A buzzer win counts as one correct answer (110). Points and step can be changed per question.
+
+## Run locally
+
+```
+python server.py
+```
+
+On this PC, open the host and admin pages at `http://localhost:8080/…`. Browsers only allow the login's encryption on `localhost` or `https://`, so it won't work at the `192.168…` address. Phones on the same Wi-Fi join at the `192.168…` link, which the host screen shows them. In local mode the admin saves straight into `data/`. Commit those files to publish them.
+
+## Going live (one time)
+
+1. Push this repo to GitHub as `Nazrat450/friendmas-trivia` and enable Pages (Settings → Pages → deploy from `main`, root).
+2. Open `admin.html` on the live site, log in, and follow the "connect GitHub" box. Create a fine-grained token that can only access this repo, with **Contents: Read and write**. The token is saved in the repo, encrypted with the admin password.
+
+After that, any computer can open the site, log in, edit trivia and host games.
+
+## Changing the admin password
+
+The password hash is in `js/config.js` (`ADMIN_HASH`), and it is also the key that encrypts `data/`. If you change it, export your trivia first (Admin → Export), change it, then import them again and reconnect GitHub.
+
+Sound credits: `sounds/CREDITS.md` (all CC0 / public domain).
