@@ -116,11 +116,20 @@ const ghHeaders = (t = token, accept = 'application/vnd.github+json') => ({
 
 async function readFile(path) {
   if (backend === 'github' && token) {
-    const r = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/contents/${path}?ref=${GITHUB_BRANCH}`,
-      { headers: ghHeaders(token, 'application/vnd.github.raw+json'), cache: 'no-store' });
+    // The contents API decodes some encrypted files as UTF-16 text and returns mangled bytes,
+    // so look the file's blob up in its folder listing and read the exact bytes from git.
+    const cut = path.lastIndexOf('/');
+    const r = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/contents/${path.slice(0, cut)}?ref=${GITHUB_BRANCH}`,
+      { headers: ghHeaders(), cache: 'no-store' });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`GitHub read failed (${r.status})`);
-    return new Uint8Array(await r.arrayBuffer());
+    const list = await r.json();
+    const entry = Array.isArray(list) && list.find(e => e.name === path.slice(cut + 1) && e.type === 'file');
+    if (!entry) return null;
+    const b = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/git/blobs/${entry.sha}`,
+      { headers: ghHeaders(token, 'application/vnd.github.raw+json') });
+    if (!b.ok) throw new Error(`GitHub read failed (${b.status})`);
+    return new Uint8Array(await b.arrayBuffer());
   }
   const r = await fetch(path + '?t=' + Date.now(), { cache: 'no-store' });
   if (r.status === 404) return null;
