@@ -598,3 +598,12 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .bonus-hint, .bonus-reveal { background: var(--yellow); color: var(--ink); border: 4px solid var(--ink); border-radius: 999px; padding: .3em 1em; font-weight: 800; font-size: clamp(14px, 1.3vw, 26px); box-shadow: 4px 4px 0 var(--ink); }
 .bonus-tag { align-self: center; background: var(--yellow); color: var(--ink); border: 3px solid var(--ink); border-radius: 999px; padding: 4px 12px; font-weight: 800; font-size: 14px; }
 .bonus-tag.big { font-size: 18px; }
+
+/* Paused cover (TV: lets the host's buttons through; phone: blocks answering) and the points editor */
+.pause-veil { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(20, 8, 50, .62); color: #fff; pointer-events: none; }
+.pause-veil.phone-veil { z-index: 90; pointer-events: auto; text-align: center; padding: 24px; }
+.pts-modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(20, 8, 50, .55); padding: 16px; }
+.pts-card { width: min(520px, 100%); max-height: 90vh; overflow: auto; }
+.pts-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 2px dashed rgba(0, 0, 0, .1); }
+.pts-row .nm { flex: 1; font-weight: 700; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pts-row .input { width: 110px; text-align: center; padding: 6px 8px; font-size: 18px; }

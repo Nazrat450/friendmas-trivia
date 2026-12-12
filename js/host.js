@@ -197,8 +197,9 @@ const qTotal = () => quiz.questions.filter(q => q.type !== 'slide').length;
 
 function publicState(pid) {
   const q = cur();
+  const now = G.pausedAt || Date.now(); // countdowns stand still while paused
   const s = {
-    code: G.code, title: G.title, phase: G.phase, qi: G.qi,
+    code: G.code, title: G.title, phase: G.phase, qi: G.qi, paused: !!G.pausedAt,
     qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(), listenLabel: G.phase === 'listen' && q ? tagLabel(q) : null,
     players: playerList().map(p => ({ pid: p.pid, name: p.name, creature: p.creature, sound: p.sound, score: p.score, delta: p.delta || 0, connected: p.connected })),
     joined: !!G.players[pid], full: playerList().length >= MAX_PLAYERS,
@@ -207,7 +208,7 @@ function publicState(pid) {
     s.q = {
       key: G.q.key, type: q.type, text: q.text || '', options: (q.options || []).slice(0, optionCount(q)),
       label: tagLabel(q), category: q.category || null, round: !!q.round,
-      remaining: G.q.endsAt ? Math.max(0, G.q.endsAt - Date.now()) : null,
+      remaining: G.q.endsAt ? Math.max(0, G.q.endsAt - now) : null,
     };
     const a = G.q.answers[pid];
     s.myAnswer = a ? (a.text ?? a.choice) : null;
@@ -220,7 +221,7 @@ function publicState(pid) {
   if (bq && G.q && ((G.phase === 'question' && q.type !== 'buzzer' && G.q.answers[pid]) || (G.phase === 'bonus' && G.q.bonusFor === pid))) {
     s.bonus = {
       key: G.q.key, type: bq.type, text: bq.text, options: (bq.options || []).slice(0, optionCount(bq)), points: num(bq.points, 50),
-      remaining: G.phase === 'bonus' ? Math.max(0, G.q.bonusEnds - Date.now()) : null,
+      remaining: G.phase === 'bonus' ? Math.max(0, G.q.bonusEnds - now) : null,
     };
     const ba = G.q.bonus?.[pid];
     s.myBonus = ba ? (ba.text ?? ba.choice) : null;
@@ -276,6 +277,9 @@ function handle(pid, m) {
       break;
     }
     case 'leave': if (p && G.phase === 'lobby') removePlayer(pid); break;
+  }
+  if (G.pausedAt) return; // no answering or buzzing while paused
+  switch (m.t) {
     case 'answer': return onAnswer(pid, m);
     case 'buzz': return onBuzz(pid, m);
     case 'bonus': return onBonus(pid, m);
@@ -304,6 +308,7 @@ function removePlayer(pid) {
 function primary() {
   if (!G) return;
   unlockAudio();
+  if (G.pausedAt) return togglePause();
   const q = cur();
   switch (G.phase) {
     case 'lobby':
@@ -351,6 +356,9 @@ function startQuestion(i) {
   stopSound();
   const time = q.type === 'slide' ? 0 : num(q.time, q.type === 'buzzer' ? 0 : DEFAULT_TIME);
   const listen = listenFirst(q);
+  // Scores as they stood before this question, so Back can undo it.
+  (G.hist ||= {})[i] = { scores: Object.fromEntries(playerList().map(p => [p.pid, p.score])), roundBase: G.roundBase ?? null, roundScored: !!G.roundScored };
+  G.pausedAt = null;
   G.qi = i;
   G.phase = listen ? 'listen' : 'question';
   G.reveal = null;
@@ -375,6 +383,84 @@ function beginQuestion() {
   G.q.endsAt = G.q.time > 0 ? Date.now() + G.q.time * 1000 : 0;
   sfx('whoosh');
   changed();
+}
+
+// ---------- host controls: pause, back, edit points ----------
+// Pause freezes the countdown (on the TV and phones), the music and answering.
+const canPause = () => ['listen', 'question', 'bonus'].includes(G?.phase);
+function togglePause() {
+  if (!G) return;
+  if (G.pausedAt) {
+    const d = Date.now() - G.pausedAt;
+    G.pausedAt = null;
+    if (G.q) { if (G.q.endsAt) G.q.endsAt += d; if (G.q.bonusEnds) G.q.bonusEnds += d; G.q.startedAt += d; }
+    resumeClip();
+  } else {
+    if (!canPause()) return;
+    G.pausedAt = Date.now();
+    holdClip();
+  }
+  changed();
+}
+
+// Back restarts the question before the one on screen (from the scoreboard or the end,
+// the last question played), with everyone's score put back to what it was before it.
+const backTarget = () => (!G || G.qi < 0 ? -1 : ['scores', 'final'].includes(G.phase) ? G.qi : G.qi - 1);
+function goBack() {
+  const i = backTarget();
+  if (i < 0) return toast('This is the first question');
+  const snap = G.hist?.[i];
+  if (snap) {
+    for (const p of playerList()) if (p.pid in snap.scores) p.score = snap.scores[p.pid];
+    G.roundBase = snap.roundBase;
+    G.roundScored = snap.roundScored;
+  }
+  startQuestion(i);
+}
+
+function showPointsEditor() {
+  if (!G || $('#ptsModal')) return;
+  const el = document.createElement('div');
+  el.id = 'ptsModal';
+  el.className = 'pts-modal';
+  el.innerHTML = `<div class="card pts-card">
+    <h2 class="display" style="margin:0 0 12px">Edit points</h2>
+    ${playerList().map(p => `<div class="pts-row">
+      <span class="nm">${esc(p.name)}</span>
+      <button class="btn btn-xs btn-white" data-adj="${esc(p.pid)}" data-by="-10">−10</button>
+      <input class="input" type="number" step="10" data-pts="${esc(p.pid)}" value="${p.score}">
+      <button class="btn btn-xs btn-white" data-adj="${esc(p.pid)}" data-by="10">+10</button>
+    </div>`).join('') || '<p>No players yet</p>'}
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn btn-sm btn-white" id="ptsCancel">Cancel</button>
+      <button class="btn btn-sm btn-green" id="ptsSave">Save</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  const close = () => el.remove();
+  $$('[data-adj]', el).forEach(b => b.onclick = () => {
+    const inp = $(`[data-pts="${CSS.escape(b.dataset.adj)}"]`, el);
+    inp.value = (Math.round(Number(inp.value)) || 0) + Number(b.dataset.by);
+  });
+  $('#ptsCancel', el).onclick = close;
+  el.onclick = e => { if (e.target === el) close(); };
+  // Keys typed here mustn't reach the game's shortcuts (Enter/Space = next).
+  el.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') close(); if (e.key === 'Enter') { e.preventDefault(); $('#ptsSave', el).click(); } };
+  $('#ptsSave', el).onclick = () => {
+    for (const inp of $$('[data-pts]', el)) {
+      const p = G?.players[inp.dataset.pts], v = Math.round(Number(inp.value));
+      if (!p || !Number.isFinite(v) || v === p.score) continue;
+      const diff = v - p.score;
+      p.score = v;
+      p.delta = (p.delta || 0) + diff;
+      // Keep the change if the host goes Back later.
+      for (const snap of Object.values(G.hist || {})) if (p.pid in snap.scores) snap.scores[p.pid] += diff;
+    }
+    close();
+    if (!canPause()) renderedKey = ''; // redraw screens that show scores (not mid-question: that restarts the music)
+    changed();
+  };
+  $('[data-pts]', el)?.focus();
 }
 
 function sanitizeMs(m) {
@@ -634,7 +720,7 @@ function sweepOffline() {
 }
 
 function tick() {
-  if (!G) return;
+  if (!G || G.pausedAt) return;
   sweepOffline();
   if (G.phase === 'bonus' && G.q?.bonusEnds) {
     const left = G.q.bonusEnds - Date.now();
@@ -686,6 +772,8 @@ function endGame() {
   document.removeEventListener('keydown', onKey);
   stopSound();
   stopClip();
+  $('#pauseVeil')?.remove();
+  $('#ptsModal')?.remove();
   G = null; quiz = null; renderedKey = '';
   clearYouTube();
   showPicker();
@@ -701,7 +789,7 @@ function confirmEnd() {
 
 function playAgain() {
   playerList().forEach(p => { p.score = 0; p.delta = 0; });
-  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null; G.roundBase = null; G.roundScored = false;
+  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null; G.roundBase = null; G.roundScored = false; G.hist = {}; G.pausedAt = null;
   changed();
 }
 
@@ -753,6 +841,20 @@ function render() {
   const key = `${G.phase}:${G.qi}:${G.quizId}`;
   if (key !== renderedKey) { renderedKey = key; renderScreen(); }
   update();
+  syncPause();
+}
+
+function syncPause() {
+  const b = $('#pauseBtn');
+  if (b) b.textContent = G.pausedAt ? '▶ Resume' : '⏸ Pause';
+  let v = $('#pauseVeil');
+  if (G.pausedAt && !v) {
+    v = document.createElement('div');
+    v.id = 'pauseVeil';
+    v.className = 'pause-veil';
+    v.innerHTML = '<h1 class="display splash-title pop-in">⏸ Paused</h1>';
+    document.body.appendChild(v);
+  } else if (!G.pausedAt && v) v.remove();
 }
 
 function barHTML() {
@@ -768,6 +870,9 @@ function barHTML() {
 
 function controlsHTML(inner) {
   return `<div class="host-controls">${inner}
+    ${backTarget() >= 0 ? `<button class="btn btn-xs btn-white" id="backBtn" title="Go back to the previous question (scores from it are undone)">⏮ Back</button>` : ''}
+    ${canPause() ? `<button class="btn btn-xs btn-white" id="pauseBtn">⏸ Pause</button>` : ''}
+    ${G.phase !== 'lobby' ? `<button class="btn btn-xs btn-white" id="ptsBtn" title="Change anyone's points">✏️ Points</button>` : ''}
     <button class="btn btn-xs btn-white" id="muteBtn" title="Mute game sound effects">${isMuted() ? '🔇' : '🔊'}</button>
     <button class="btn btn-xs btn-white" id="endBtn">End</button>
   </div>`;
@@ -776,6 +881,9 @@ function controlsHTML(inner) {
 function wireCommon() {
   $('#muteBtn').onclick = () => { setMuted(!isMuted()); $('#muteBtn').textContent = isMuted() ? '🔇' : '🔊'; };
   $('#endBtn').onclick = endGame;
+  $('#backBtn') && ($('#backBtn').onclick = goBack);
+  $('#pauseBtn') && ($('#pauseBtn').onclick = togglePause);
+  $('#ptsBtn') && ($('#ptsBtn').onclick = showPointsEditor);
   $$('[data-act=next]').forEach(b => b.onclick = primary);
 }
 
@@ -985,6 +1093,20 @@ function stopClip() {
   clearTimeout(clipNote);
   const box = $('#clipBox');
   if (box) { box.innerHTML = ''; box.classList.remove('live'); }
+}
+
+// Pause/resume: only a clip that was actually playing starts again.
+let clipHeld = false;
+function holdClip() {
+  clipHeld = !!(clipAudio && !clipAudio.paused) || clipYT?.p?.getPlayerState?.() === 1;
+  clipAudio?.pause();
+  try { clipYT?.p?.pauseVideo(); } catch {}
+}
+function resumeClip() {
+  if (!clipHeld) return;
+  clipHeld = false;
+  clipAudio?.play().catch(() => {});
+  try { clipYT?.p?.playVideo(); } catch {}
 }
 
 // Host's replay button / R key. While the song is playing first, the question then

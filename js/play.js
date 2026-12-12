@@ -136,7 +136,8 @@ function onMessage(m) {
   if (!m || typeof m !== 'object') return;
   if (m.t === 'state') {
     S = m.s;
-    deadline = S.q && S.q.remaining !== null && S.phase === 'question' ? performance.now() + S.q.remaining
+    deadline = S.paused ? null // the countdown stands still; the next state after resuming restarts it
+      : S.q && S.q.remaining !== null && S.phase === 'question' ? performance.now() + S.q.remaining
       : S.phase === 'bonus' && S.bonus && S.bonus.remaining !== null ? performance.now() + S.bonus.remaining : null;
     onState();
   }
@@ -156,6 +157,7 @@ function leave(msg) {
   me.joinedCode = null; saveMe();
   try { conn?.close(); } catch {}
   S = null;
+  syncPaused();
   showJoin(msg);
 }
 
@@ -171,7 +173,21 @@ function setOverlay(on) {
 }
 
 // ============================================================ state → screen
+// Paused: cover the screen (without redrawing it, so a half-typed answer survives).
+function syncPaused() {
+  const on = !!(S?.paused && S.joined);
+  let v = $('#pausedVeil');
+  if (on && !v) {
+    v = document.createElement('div');
+    v.id = 'pausedVeil';
+    v.className = 'pause-veil phone-veil';
+    v.innerHTML = '<h2 class="display status-title">⏸ Paused</h2><p class="status-sub">The host paused the game</p>';
+    document.body.appendChild(v);
+  } else if (!on && v) v.remove();
+}
+
 function onState() {
+  syncPaused();
   if (!S) return;
   const joined = S.joined;
   if (joined && me.joinedCode !== me.code) { me.joinedCode = me.code; saveMe(); keepAwake(); }
