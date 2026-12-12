@@ -8,7 +8,7 @@ export const GAME_NAME = 'FriendMas Trivia';
 //   crypto.subtle.digest('SHA-256', new TextEncoder().encode('you@example.com:newpass'))
 //     .then(b => console.log([...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('')))
 export const ADMIN_EMAIL = 'matthewryanhill95@gmail.com';
-export const ADMIN_HASH = 'c736a2dff9cdb8973ccffa4294e549f3257bcf95d822b3179b2c6721db52640c';
+export const ADMIN_HASH = 'c31c1b09f4c270f69f428bfa35aae40d99750c32b238f360e550d6a7766a7344';
 
 // Where trivia sets are saved when the site is live (GitHub Pages).
 export const GITHUB_REPO = 'Nazrat450/friendmas-trivia';
