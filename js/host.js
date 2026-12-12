@@ -275,6 +275,7 @@ function handle(pid, m) {
       changed();
       break;
     }
+    case 'leave': if (p && G.phase === 'lobby') removePlayer(pid); break;
     case 'answer': return onAnswer(pid, m);
     case 'buzz': return onBuzz(pid, m);
     case 'bonus': return onBonus(pid, m);
@@ -288,6 +289,9 @@ const creatureTaken = (pid, c) => !!c?.name && playerList().some(o => o.pid !== 
 
 function kick(pid) {
   send(pid, { t: 'kicked' });
+  removePlayer(pid);
+}
+function removePlayer(pid) {
   const c = conns.get(pid);
   setTimeout(() => { try { c?.close(); } catch {} }, 300);
   conns.delete(pid);
@@ -1013,6 +1017,7 @@ function playClip(onDone) {
     a.addEventListener('loadedmetadata', () => { if (start) a.currentTime = start; a.play().catch(() => toast('Press R or 🔁 to play the clip')); }, { once: true });
     if (len) a.addEventListener('timeupdate', () => { if (a.currentTime >= start + len) finish(); });
     a.addEventListener('ended', finish);
+    a.addEventListener('error', () => { toast("That song couldn't load. Showing the question", 5000); finish(); });
     a.load();
     return;
   }

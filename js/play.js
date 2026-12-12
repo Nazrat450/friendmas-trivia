@@ -261,8 +261,10 @@ function gameView() {
         <p class="status-sub">Waiting for the host to start…<br>${S.players.length} player${S.players.length === 1 ? '' : 's'} so far</p>
         ${usePhotos
           ? `<label class="btn btn-sm btn-white" style="align-self:center;cursor:pointer">📸 Retake selfie<input type="file" accept="image/*" capture="user" id="selfieIn" hidden></label>`
-          : `<button class="btn btn-sm btn-white" id="reroll" style="align-self:center">🎲 New creature</button>`}`,
+          : `<button class="btn btn-sm btn-white" id="reroll" style="align-self:center">🎲 New creature</button>`}
+        <button class="btn btn-sm btn-red" id="leaveBtn" style="align-self:center">🚪 Leave game</button>`,
       after() {
+        $('#leaveBtn').onclick = () => { $('#leaveBtn').disabled = true; send({ t: 'leave' }); setTimeout(() => leave('You left the game.'), 300); };
         $('#reroll') && ($('#reroll').onclick = () => { me.creature = randomCreature(takenCreatures(), me.creature); saveMe(); send({ t: 'profile', creature: me.creature }); });
         $('#selfieIn') && ($('#selfieIn').onchange = e => useSelfie(e.target.files[0], () => { send({ t: 'profile', photo: me.photo }); viewSig = ''; onState(); }));
       }
