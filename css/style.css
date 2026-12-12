@@ -323,7 +323,7 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .slot .cr-box { width: 100%; flex: 1; min-height: 0; }
 .slot .nm { font-weight: 700; font-size: clamp(14px, 1.3vw, 24px); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slot .snd { font-size: clamp(11px, .85vw, 15px); opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.slot .kick { position: absolute; top: 4px; right: 4px; display: none; }
+.slot .kick { position: absolute; top: 4px; right: 4px; display: none; z-index: 2; }
 .slot:hover .kick { display: inline-flex; }
 .slot.offline { opacity: .5; }
 .lobby-actions { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 2.5vh; }
