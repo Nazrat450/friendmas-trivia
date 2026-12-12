@@ -13,6 +13,9 @@ let pending = new Map();      // media ref -> bytes, uploaded but not saved yet
 let origRefs = new Set();     // media refs as last saved (to delete unused ones)
 let dirty = false;
 let saving = false;
+let moveMode = false;         // sidebar shows tick boxes to move several cards at once
+let ticked = new Set();       // card ids ticked in move mode
+let moveUndo = [];            // card id orders from before each move, newest last
 
 (async function boot() {
   await store.init();
@@ -307,6 +310,7 @@ function openEditor(quiz, existing = false) {
   Q.questions = Q.questions || [];
   pending = new Map();
   origRefs = existing ? store.mediaRefs(Q) : new Set();
+  moveUndo = []; moveMode = false; ticked.clear();
   sel = Q.questions[0]?.id || 'settings';
   dirty = !existing;
   app.innerHTML = `<div class="admin">${topBar(`<span class="save-state" id="saveState"></span><button class="btn btn-xs btn-green" id="saveBtn">💾 Save</button>`)}
@@ -357,14 +361,23 @@ const qById = id => Q.questions.find(q => q.id === id);
 function renderList() {
   const el = $('#qList');
   const scrolled = $('#items')?.scrollTop || 0; // redrawing resets the list's scroll; keep the host's place
+  ticked = new Set([...ticked].filter(qById));
   let n = 0;
   el.innerHTML = `
     <div class="q-item ${sel === 'settings' ? 'sel' : ''}" data-sel="settings">⚙️ <span class="tt">${esc(Q.title || 'Untitled')}</span></div>
+    <div class="row wrap move-bar">
+      <button class="btn btn-xs ${moveMode ? '' : 'btn-white'}" id="moveBtn" title="Tick several cards, then drag them or type where they go">${moveMode ? '✔ Done' : '↕ Move several'}</button>
+      ${moveMode ? `<span class="small-note" style="opacity:1;font-weight:700">${ticked.size} ticked</span>
+        ${ticked.size ? `<input class="input" id="bulkTo" type="number" min="1" max="${Q.questions.length}" placeholder="to #"><button class="btn btn-xs btn-pink" id="bulkGo">Move</button>` : ''}` : ''}
+      ${moveUndo.length ? `<button class="btn btn-xs btn-white" id="undoMove" title="Put the cards back how they were before the last move">↶ Undo move</button>` : ''}
+    </div>
     <div class="items" id="items">${Q.questions.map((q, i) => {
-      const label = q.round ? '🏁' : q.type === 'slide' ? '—' : ++n;
-      return `<div class="q-item ${sel === q.id ? 'sel' : ''} ${q.round ? 'round-item' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
-        <span class="num">${label}</span><span class="tt">${esc(q.text || (q.round ? 'New round' : q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
-        <span class="type-badge ${q.type}">${q.bonus ? '🎁' : ''}${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${q.round ? 'ROUND' : { mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
+      const qn = q.type === 'slide' ? 0 : ++n;
+      return `<div class="q-item ${sel === q.id ? 'sel' : ''} ${q.round ? 'round-item' : ''} ${ticked.has(q.id) ? 'ticked' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
+        ${moveMode ? `<input type="checkbox" class="tick" tabindex="-1" ${ticked.has(q.id) ? 'checked' : ''}>` : ''}
+        <input class="num card-num" value="${i + 1}" inputmode="numeric" title="Card number: type a new number to move this card there">
+        <span class="tt">${esc(q.text || (q.round ? 'New round' : q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
+        <span class="type-badge ${q.type}">${qn ? `Q${qn} ` : ''}${q.award ? '🏅' : ''}${q.bonus ? '🎁' : ''}${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${q.round ? 'ROUND' : { mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
       </div>`;
     }).join('')}</div>
     <div class="small-note" style="font-weight:700">Add:</div>
@@ -377,9 +390,23 @@ function renderList() {
       <button class="btn btn-xs btn-white" data-add="round" title="A round title screen. Scores are only shown at the end of each round">＋ 🏁 Round</button>
       <button class="btn btn-xs btn-pink" data-add="music">＋ 🎵 Music</button>
     </div>
-    <div class="small-note">${Q.questions.filter(q => q.type !== 'slide').length} questions · drag to reorder</div>`;
+    <div class="small-note">${Q.questions.length} cards · ${Q.questions.filter(q => q.type !== 'slide').length} questions · drag, or type a card number, to move</div>`;
   $('#items').scrollTop = scrolled;
-  $$('[data-sel]', el).forEach(it => it.onclick = () => { sel = it.dataset.sel; renderList(); renderEdit(); });
+  $$('[data-sel]', el).forEach(it => it.onclick = () => {
+    if (moveMode && it.dataset.sel !== 'settings') {
+      const id = it.dataset.sel;
+      ticked.has(id) ? ticked.delete(id) : ticked.add(id);
+      return renderList();
+    }
+    sel = it.dataset.sel; renderList(); renderEdit();
+  });
+  $('#moveBtn').onclick = () => { moveMode = !moveMode; ticked.clear(); renderList(); };
+  $('#undoMove') && ($('#undoMove').onclick = undoMove);
+  if ($('#bulkGo')) {
+    const go = () => { const to = parseInt($('#bulkTo').value, 10); if (to > 0) { moveCards([...ticked], to - 1); ticked.clear(); renderList(); } };
+    $('#bulkGo').onclick = go;
+    $('#bulkTo').onkeydown = e => { if (e.key === 'Enter') go(); };
+  }
   $$('[data-add]', el).forEach(b => b.onclick = () => {
     const kind = b.dataset.add;
     const q = kind === 'music' ? { ...newQuestion('type'), category: 'song', listenFirst: true }
@@ -390,30 +417,112 @@ function renderList() {
     sel = q.id; touch(); renderList(); renderEdit();
     setTimeout(() => $('#qText')?.focus(), 30);
   });
-  // drag to reorder
-  let dragIdx = null;
+
+  // Card number box: type a new number to move the card (or every ticked card) there.
+  $$('#items .card-num', el).forEach(inp => {
+    const it = inp.closest('.q-item'), id = it.dataset.sel;
+    inp.onclick = e => e.stopPropagation();
+    inp.onpointerdown = () => { it.draggable = false; }; // let the mouse select text instead of dragging the card
+    inp.onfocus = () => inp.select();
+    inp.onblur = () => { it.draggable = true; inp.value = +it.dataset.idx + 1; };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter') inp.blur();
+      if (e.key === 'Escape') { inp.value = +it.dataset.idx + 1; inp.blur(); }
+    };
+    inp.onchange = () => {
+      const to = parseInt(inp.value, 10);
+      if (!(to > 0) || to === +it.dataset.idx + 1) return;
+      moveCards(ticked.has(id) ? [...ticked] : [id], to - 1);
+      renderList();
+    };
+  });
+
+  // Drag to reorder. In move mode, dragging a ticked card takes all the ticked ones with it.
+  let dragIds = null;
+  const clearMarks = () => $$('.drop-above, .drop-below', el).forEach(x => x.classList.remove('drop-above', 'drop-below'));
+  const dropAt = idx => {
+    if (!dragIds) return;
+    const moving = new Set(dragIds);
+    moveCards(dragIds, Q.questions.slice(0, idx).filter(q => !moving.has(q.id)).length);
+    dragIds = null; renderList();
+  };
   $$('#items .q-item', el).forEach(it => {
-    it.addEventListener('dragstart', e => { dragIdx = +it.dataset.idx; it.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
-    it.addEventListener('dragend', () => it.classList.remove('dragging'));
-    it.addEventListener('dragover', e => { e.preventDefault(); it.classList.add('drop-above'); });
-    it.addEventListener('dragleave', () => it.classList.remove('drop-above'));
+    it.addEventListener('dragstart', e => {
+      const id = it.dataset.sel;
+      dragIds = moveMode && ticked.has(id) ? Q.questions.filter(q => ticked.has(q.id)).map(q => q.id) : [id];
+      dragIds.forEach(d => el.querySelector(`[data-sel="${d}"]`)?.classList.add('dragging'));
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+      if (dragIds.length > 1) {
+        const ghost = Object.assign(document.createElement('div'), { className: 'drag-ghost', textContent: `${dragIds.length} cards` });
+        document.body.appendChild(ghost);
+        e.dataTransfer.setDragImage(ghost, 20, 16);
+        setTimeout(() => ghost.remove());
+      }
+      startAutoScroll();
+    });
+    it.addEventListener('dragend', () => { $$('.dragging', el).forEach(x => x.classList.remove('dragging')); clearMarks(); stopAutoScroll(); dragIds = null; });
+    it.addEventListener('dragover', e => {
+      e.preventDefault();
+      const below = e.clientY > it.getBoundingClientRect().top + it.offsetHeight / 2;
+      if (it.classList.contains(below ? 'drop-below' : 'drop-above')) return;
+      clearMarks();
+      it.classList.add(below ? 'drop-below' : 'drop-above');
+    });
     it.addEventListener('drop', e => {
       e.preventDefault();
-      it.classList.remove('drop-above');
-      const to = +it.dataset.idx;
-      if (dragIdx === null || dragIdx === to) return;
-      const [m] = Q.questions.splice(dragIdx, 1);
-      Q.questions.splice(to > dragIdx ? to - 1 : to, 0, m);
-      dragIdx = null; touch(); renderList();
+      const below = it.classList.contains('drop-below');
+      clearMarks();
+      dropAt(+it.dataset.idx + (below ? 1 : 0));
     });
   });
   $('#items').addEventListener('dragover', e => e.preventDefault());
-  $('#items').addEventListener('drop', e => {
-    if (e.target.id !== 'items' || dragIdx === null) return;
-    const [m] = Q.questions.splice(dragIdx, 1);
-    Q.questions.push(m); dragIdx = null; touch(); renderList();
-  });
+  $('#items').addEventListener('drop', e => { if (e.target.id === 'items') { clearMarks(); dropAt(Q.questions.length); } });
 }
+
+// Moves the cards with these ids (keeping their order) so the first one ends up at
+// position `to` (0-based) in the new order.
+function moveCards(ids, to) {
+  const moving = new Set(ids);
+  const group = Q.questions.filter(q => moving.has(q.id));
+  if (!group.length) return;
+  const rest = Q.questions.filter(q => !moving.has(q.id));
+  rest.splice(Math.max(0, Math.min(to, rest.length)), 0, ...group);
+  if (rest.every((q, i) => q === Q.questions[i])) return;
+  moveUndo.push(Q.questions.map(q => q.id));
+  if (moveUndo.length > 50) moveUndo.shift();
+  Q.questions.splice(0, Q.questions.length, ...rest);
+  touch();
+}
+
+function undoMove() {
+  const prev = moveUndo.pop();
+  if (!prev) return;
+  // Cards deleted since then stay deleted; cards added since then go on the end.
+  const was = new Set(prev);
+  const order = prev.map(qById).filter(Boolean);
+  Q.questions.splice(0, Q.questions.length, ...order, ...Q.questions.filter(q => !was.has(q.id)));
+  touch(); renderList();
+}
+
+// While dragging, holding the card near the top or bottom of the list scrolls it.
+let dragY = null, scrollTimer = 0;
+document.addEventListener('dragover', e => { dragY = e.clientY; });
+function startAutoScroll() {
+  stopAutoScroll();
+  const edge = 70, speed = d => Math.min(28, Math.ceil(d / 3));
+  scrollTimer = setInterval(() => {
+    const items = $('#items');
+    if (!items || dragY === null) return;
+    if (items.scrollHeight > items.clientHeight) {
+      const r = items.getBoundingClientRect();
+      if (dragY < r.top + edge) items.scrollTop -= speed(r.top + edge - dragY);
+      else if (dragY > r.bottom - edge) items.scrollTop += speed(dragY - r.bottom + edge);
+    } else if (dragY < edge) scrollBy(0, -speed(edge - dragY)); // narrow screens: the list is part of the page
+    else if (dragY > innerHeight - edge) scrollBy(0, speed(dragY - innerHeight + edge));
+  }, 16);
+}
+function stopAutoScroll() { clearInterval(scrollTimer); dragY = null; }
 
 // ---------- background + image pickers ----------
 function bgPickerHTML(bg, allowDefault) {
@@ -522,7 +631,9 @@ function renderEdit() {
         <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
       ${musicOn(q) ? musicHTML : ''}
       ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>
-        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="isRound" ${q.round ? 'checked' : ''}> 🏁 This starts a new round. Scores and who was fastest are only shown at the end of each round (and at the end of the game).</label>` : ''}
+        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="isRound" ${q.round ? 'checked' : ''}> 🏁 This starts a new round. Scores and who was fastest are only shown at the end of each round (and at the end of the game).</label>
+        <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer;flex-wrap:wrap"><input type="checkbox" id="awardOn" ${q.award ? 'checked' : ''}> 🏅 Award points: the host can click a player on this slide to give them
+          <input class="input" id="awardPts" type="number" step="10" min="1" value="${esc(q.award || 100)}" style="width:80px;padding:4px 8px;font-size:15px"> points</label>` : ''}
       ${n ? `<div><label class="lbl">Answers — tick the correct one</label><div style="display:flex;flex-direction:column;gap:8px">
         ${q.options.slice(0, n).map((o, i) => `<div class="opt-edit">
           <span class="sw o${i}">${SHAPES[i]}</span>
@@ -582,6 +693,9 @@ function renderEdit() {
   });
   $('#qText').oninput = e => { q.text = e.target.value; touch(); const t = $(`#qList [data-sel="${q.id}"] .tt`); if (t) t.textContent = q.text || 'Untitled question'; drawPreview(); };
   $('#qBody') && ($('#qBody').oninput = e => { q.body = e.target.value; touch(); drawPreview(); });
+  const awardPts = () => Math.round(Number($('#awardPts').value)) || 100;
+  $('#awardOn') && ($('#awardOn').onchange = e => { q.award = e.target.checked ? awardPts() : 0; touch(); renderList(); });
+  $('#awardPts') && ($('#awardPts').oninput = () => { if (q.award) { q.award = awardPts(); touch(); } });
   $('#qAnswer') && ($('#qAnswer').oninput = e => { q.answer = e.target.value; touch(); drawPreview(); });
   $('#qExplain') && ($('#qExplain').oninput = e => { q.explain = e.target.value; touch(); drawPreview(); });
   $$('[data-opt]').forEach(inp => inp.oninput = () => { q.options[+inp.dataset.opt] = inp.value; touch(); drawPreview(); });

@@ -26,7 +26,7 @@ export function stageHTML(q, opts = {}) {
       ${q.text ? `<h1 class="slide-title display">${esc(q.text)}</h1>` : ''}
       ${q.image ? `<img class="q-image" src="${esc(q.image)}" alt="">` : ''}
       ${q.body ? `<div class="slide-body" style="margin-top:2vh">${esc(q.body)}</div>` : ''}
-    </div></div>`;
+    </div>${opts.footerHTML || ''}</div>`;
   }
   const n = optionCount(q);
   const reveal = opts.correct !== undefined && opts.correct !== null;

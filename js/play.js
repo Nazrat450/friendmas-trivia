@@ -361,15 +361,17 @@ function gameView() {
   }
 
   if (ph === 'scores' || ph === 'final') {
-    const ranked = S.players.slice().sort((a, b) => b.score - a.score);
-    const place = ranked.findIndex(x => x.pid === pid) + 1;
+    // Round scoreboards rank that round's points; the final ranks the totals.
     const final = ph === 'final';
+    const val = x => (final ? x.score : x.delta || 0);
+    const place = 1 + S.players.filter(x => val(x) > val(p || {})).length;
+    const last = place === S.players.length && S.players.length > 1;
     return {
-      sig: ph + S.qi + place,
+      sig: ph + S.qi + place + val(p || {}) + (p?.score ?? 0),
       html: `${final ? `<h2 class="display status-title">${place === 1 ? '🏆 You win!' : 'Game over!'}</h2>` : ''}
-        ${cr(place === 1 ? 'happy' : place === ranked.length && ranked.length > 1 ? 'sad' : '')}
-        <div class="result-banner ${place === 1 ? 'good' : 'meh'} pop-in">${ordinal(place)} place<span class="pts">${p?.score ?? 0} pts</span></div>
-        ${final ? '<p class="status-sub">Thanks for playing! 🎉</p>' : `<p class="status-sub">${p?.delta > 0 ? `+${p.delta} this round · ` : ''}Eyes on the big screen…</p>`}`
+        ${cr(place === 1 ? 'happy' : last ? 'sad' : '')}
+        <div class="result-banner ${place === 1 ? 'good' : 'meh'} pop-in">${ordinal(place)} ${final ? 'place' : 'this round'}<span class="pts">${val(p || {})} pts</span></div>
+        ${final ? '<p class="status-sub">Thanks for playing! 🎉</p>' : `<p class="status-sub">Total: ${p?.score ?? 0} pts · Eyes on the big screen…</p>`}`
     };
   }
   return { sig: 'wait' + ph, html: `${cr('')}<p class="status-sub">Hang tight…</p>` };
