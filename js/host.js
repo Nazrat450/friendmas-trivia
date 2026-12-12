@@ -1257,12 +1257,12 @@ function updateBuzz(q) {
 
   const ctl = $('#judgeCtl');
   if (ctl && G.phase === 'question') {
-    ctl.innerHTML = b.current && !b.shown && q.answer
-      ? `<span class="kbd">A key</span><button class="btn btn-sm btn-yellow" id="showAnsBtn">👁 Show Answer</button>`
-      : b.current
-      ? `<span class="kbd">C / W keys</span>
+    // Wrong before the answer is shown lets everyone else buzz in to steal it.
+    ctl.innerHTML = b.current
+      ? `<span class="kbd">C / W${!b.shown && q.answer ? ' / A' : ''} keys</span>
          <button class="btn btn-sm btn-green" id="rightBtn">✔ Correct</button>
-         <button class="btn btn-sm btn-red" id="wrongBtn">✗ Wrong</button>`
+         <button class="btn btn-sm btn-red" id="wrongBtn" title="${b.shown ? 'Answer is showing, so this ends the question' : 'Others can buzz in to steal'}">✗ Wrong${b.shown ? '' : ' (steal)'}</button>
+         ${!b.shown && q.answer ? `<button class="btn btn-sm btn-yellow" id="showAnsBtn" title="Shows the answer on the big screen. After this, Wrong ends the question">👁 Show Answer</button>` : ''}`
       : `<span class="kbd">P = peek answer</span><button class="btn btn-sm btn-white" id="noneBtn">Reveal answer</button>`;
     $('#rightBtn') && ($('#rightBtn').onclick = () => judge(true));
     $('#wrongBtn') && ($('#wrongBtn').onclick = () => judge(false));

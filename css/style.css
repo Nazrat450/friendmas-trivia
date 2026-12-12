@@ -337,6 +337,8 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
   padding: 2.4vh 3vw; font-weight: 700; text-align: center; line-height: 1.15;
   font-size: clamp(24px, 3.2vw, 64px); max-width: 92%;
 }
+.q-move { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2.2vh; transform: translate(calc(var(--mx, 0) * 1vw), calc(var(--my, 0) * 1vh)); pointer-events: none; }
+.q-move > * { pointer-events: auto; }
 .q-type-tag {
   font-family: var(--display); font-size: clamp(16px, 1.6vw, 30px); color: #fff; background: var(--pink);
   border: 3px solid var(--ink); border-radius: 12px; box-shadow: var(--shadow-sm); padding: 4px 14px 0; transform: rotate(-3deg);
@@ -528,6 +530,9 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .preview-box .bg-layer::before { animation: none; }
 .preview-scale { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; transform-origin: 0 0; display: flex; align-items: center; justify-content: center; padding: 30px 50px; }
 .preview-scale .stage { gap: 20px; }
+.layout-ctl { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.preview-scale .q-move { gap: 20px; transform: translate(calc(var(--mx, 0) * 16px), calc(var(--my, 0) * 9px)); }
+.preview-scale .q-move > * { cursor: move; touch-action: none; user-select: none; -webkit-user-drag: none; }
 .preview-scale .q-text { font-size: 52px; padding: 22px 46px; }
 .preview-scale .q-image { max-height: 290px; }
 .preview-scale .opt { font-size: 36px; min-height: 90px; padding: 14px 22px; gap: 16px; }

@@ -10,7 +10,7 @@ Up to 20 players. Each takes a selfie when they join (it's their icon for the ga
 
 Rounds: add a 🏁 Round in the editor. Points, speed and standings stay hidden until the end of each round, when the scoreboard shows. Bonus questions: any question can have one. Players who answer in time get it on their phone on the same countdown (in a buzzer round, whoever gets it right gets it). Music: questions with a song play it first, then show the question; the host can replay it. MP3s are best, because YouTube can put ads in front of a video. YouTube songs load in the background from the lobby so any ads play out before they're needed.
 
-Buzzer rounds: the first buzz plays that player's sound on the big screen and their phone. Press **Show Answer** (A), then **Correct** (C) or **Wrong** (W). Type-in answers are auto-marked: case, punctuation and "the" are ignored, and about one typo per 6 letters is allowed. The host can click any answer to flip it.
+Buzzer rounds: the first buzz plays that player's sound on the big screen and their phone. Press **Correct** (C) or **Wrong** (W). Wrong locks that player out and everyone else can buzz in to steal. **Show Answer** (A) puts the answer on screen first, so after that Wrong ends the question. Type-in answers are auto-marked: case, punctuation and "the" are ignored, and about one typo per 6 letters is allowed. The host can click any answer to flip it.
 
 ## How it works
 

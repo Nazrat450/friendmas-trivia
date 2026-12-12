@@ -491,7 +491,7 @@ function renderEdit() {
         </div>`).join('')}</div>
         ${q.type === 'mc2' ? `<div class="row" style="margin-top:8px;gap:6px"><button class="btn btn-xs btn-white" data-fill="True|False">True / False</button><button class="btn btn-xs btn-white" data-fill="Yes|No">Yes / No</button><button class="btn btn-xs btn-white" data-fill="Real|Fake">Real / Fake</button></div>` : ''}
       </div>` : ''}
-      ${q.type === 'buzzer' ? `<div><label class="lbl">Correct answer — when someone buzzes you press "Show Answer", then mark them right or wrong</label><input class="input" id="qAnswer" value="${esc(q.answer || '')}" placeholder="The correct answer"></div>` : ''}
+      ${q.type === 'buzzer' ? `<div><label class="lbl">Correct answer — when someone buzzes, mark them right or wrong. Wrong lets everyone else buzz in to steal (unless you pressed "Show Answer" first)</label><input class="input" id="qAnswer" value="${esc(q.answer || '')}" placeholder="The correct answer"></div>` : ''}
       ${q.type === 'type' ? `<div class="form-grid">
           <div><label class="lbl">Kind of question</label><select class="input" id="qCat">${Object.entries(CATEGORIES).map(([k, v]) => `<option value="${k}" ${q.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
           ${q.category === 'custom' ? `<div><label class="lbl">Label on screen</label><input class="input" id="qLabel" value="${esc(q.label || '')}" placeholder="Type Your Answer"></div>` : ''}
@@ -516,14 +516,15 @@ function renderEdit() {
         </div></div>
       <div><label class="lbl">Background</label><div id="qBg">${bgPickerHTML(q.bg, true)}</div></div>
     </div>
-    <div class="card"><label class="lbl">Big-screen preview</label>${previewShell()}</div>`;
+    <div class="card"><label class="lbl">Big-screen preview</label>${previewShell()}${q.type !== 'slide' ? layoutHTML(q) : ''}</div>`;
 
   const rerender = () => { touch(); renderList(); renderEdit(); };
+  wireLayout(q, rerender);
   $$('[data-type]').forEach(b => b.onclick = () => {
     const t = b.dataset.type;
     if (t === q.type) return;
     const fresh = newQuestion(t);
-    const keep = { id: q.id, text: q.text, image: q.image, bg: q.bg };
+    const keep = { id: q.id, text: q.text, image: q.image, bg: q.bg, layout: q.layout };
     if ((t === 'mc4' || t === 'mc2') && q.options) {
       fresh.options = t === 'mc4' ? [...q.options, '', '', '', ''].slice(0, 4) : q.options.slice(0, 2);
       fresh.correct = Math.min(Number(q.correct) || 0, optionCount(fresh) - 1);
@@ -635,6 +636,55 @@ function renderEdit() {
   drawPreview();
 }
 
+// Layout of the big screen: show/hide and size the label and question text, size the picture.
+// Moving is done by dragging in the preview (see wirePreviewDrag).
+const LAYOUT_ROWS = [['tag', 'Header'], ['text', 'Question text'], ['img', 'Picture']];
+function layoutHTML(q) {
+  const L = q.layout || {};
+  return `<div class="layout-ctl">
+    <div class="small-note" style="opacity:1;font-weight:700">Drag the header/question or the picture in the preview to move them.</div>
+    ${LAYOUT_ROWS.filter(([k]) => k !== 'img' || q.image).map(([k, name]) => `<div class="row wrap" style="gap:10px">
+      <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer;min-width:150px">${k === 'img' ? name : `<input type="checkbox" data-lshow="${k}" ${L[k + 'Hide'] ? '' : 'checked'}> ${name}`}</label>
+      <input type="range" min="30" max="250" step="5" data-lsize="${k}" value="${L[k + 'Size'] || 100}" style="flex:1;max-width:260px">
+      <span class="small-note" style="opacity:1;font-weight:700;width:48px" data-lsizeval="${k}">${L[k + 'Size'] || 100}%</span>
+    </div>`).join('')}
+    <div><button class="btn btn-xs btn-white" id="layoutReset">Reset layout</button></div>
+  </div>`;
+}
+function wireLayout(q, rerender) {
+  const lay = () => (q.layout ||= {});
+  $$('[data-lshow]').forEach(c => c.onchange = () => { lay()[c.dataset.lshow + 'Hide'] = !c.checked; touch(); drawPreview(); });
+  $$('[data-lsize]').forEach(r => r.oninput = () => {
+    const k = r.dataset.lsize, v = Number(r.value);
+    lay()[k + 'Size'] = v;
+    $(`[data-lsizeval="${k}"]`).textContent = v + '%';
+    touch(); drawPreview();
+  });
+  $('#layoutReset') && ($('#layoutReset').onclick = () => { delete q.layout; rerender(); });
+}
+// Drag a [data-move] block around the preview; offsets are stored as % of the screen.
+function wirePreviewDrag(box, stage) {
+  stage.addEventListener('pointerdown', e => {
+    const mv = e.target.closest('[data-move]');
+    const q = sel === 'settings' ? null : qById(sel);
+    if (!mv || !q) return;
+    e.preventDefault();
+    const [kx, ky] = mv.dataset.move === 'img' ? ['imgX', 'imgY'] : ['x', 'y'];
+    const L = (q.layout ||= {});
+    const x0 = Number(L[kx]) || 0, y0 = Number(L[ky]) || 0;
+    const clamp = v => Math.max(-50, Math.min(50, Math.round(v * 2) / 2));
+    const onMove = ev => {
+      L[kx] = clamp(x0 + (ev.clientX - e.clientX) / box.clientWidth * 100);
+      L[ky] = clamp(y0 + (ev.clientY - e.clientY) / box.clientHeight * 100);
+      mv.style.setProperty('--mx', L[kx]);
+      mv.style.setProperty('--my', L[ky]);
+    };
+    const onUp = () => { removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); touch(); };
+    addEventListener('pointermove', onMove);
+    addEventListener('pointerup', onUp);
+  });
+}
+
 function previewShell() {
   return `<div class="preview-box" id="pv"><div class="bg-layer" id="pvBg"></div><div class="preview-scale" id="pvStage"></div></div>
     <div class="row" style="margin-top:8px;gap:8px"><label class="row small-note" style="gap:6px;font-weight:700;cursor:pointer;opacity:1"><input type="checkbox" id="pvReveal"> Show answer</label></div>`;
@@ -658,7 +708,7 @@ async function drawPreview() {
     : `<div class="stage"><h1 class="logo" style="font-size:110px">FriendMas<span class="l2">Trivia</span></h1><div class="display" style="font-size:60px">${esc(Q.title)}</div></div>`;
   const fit = () => { stage.style.transform = `scale(${box.clientWidth / 1600})`; };
   fit();
-  if (!box._ro) { box._ro = new ResizeObserver(fit); box._ro.observe(box); }
+  if (!box._ro) { box._ro = new ResizeObserver(fit); box._ro.observe(box); wirePreviewDrag(box, stage); }
   const cb = $('#pvReveal');
   if (cb && !cb._wired) { cb._wired = true; cb.onchange = drawPreview; }
 }
