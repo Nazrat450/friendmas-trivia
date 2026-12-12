@@ -183,7 +183,8 @@ export function syncChildren(container, items) {
   existing.forEach(el => el.remove());
 }
 
-export function renderLogin(container, subtitle, loginFn, onSuccess) {
+// recovery: { recoveryQuestion, recoverPassword } (the store), for the "Forgot password?" link.
+export function renderLogin(container, subtitle, loginFn, onSuccess, recovery) {
   container.innerHTML = `<div class="center-wrap"><form class="card login-card tilt-l" id="loginForm">
     <h1 class="logo" style="font-size:54px">FriendMas<span class="l2">Trivia</span></h1>
     <p class="center" style="margin:0;font-weight:700;font-size:18px">${esc(subtitle)}</p>
@@ -191,6 +192,7 @@ export function renderLogin(container, subtitle, loginFn, onSuccess) {
     <div><label class="lbl" for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password"></div>
     <div class="err" id="lErr"></div>
     <button class="btn btn-pink btn-block" type="submit">Let's Go!</button>
+    <div id="forgot"></div>
     <a class="btn btn-ghost" href="./" style="color:var(--ink)">← Back to Join</a>
   </form></div>`;
   const pass = container.querySelector('#lPass');
@@ -202,6 +204,29 @@ export function renderLogin(container, subtitle, loginFn, onSuccess) {
     return;
   }
   setTimeout(() => pass.focus(), 50);
+  recovery?.recoveryQuestion().then(question => {
+    if (!question) return;
+    const box = container.querySelector('#forgot');
+    box.innerHTML = `<button class="btn btn-ghost btn-block" type="button" style="color:var(--ink)">Forgot password?</button>`;
+    box.querySelector('button').onclick = () => {
+      box.innerHTML = `<label class="lbl" for="lAns">${esc(question)}</label>
+        <div class="row"><input class="input grow" id="lAns" autocomplete="off"><button class="btn btn-sm btn-cyan" type="button">Check</button></div>
+        <div class="err" id="ansMsg"></div>`;
+      const ans = box.querySelector('#lAns'), msg = box.querySelector('#ansMsg'), check = box.querySelector('button');
+      ans.focus();
+      const tryAnswer = async () => {
+        check.disabled = true;
+        const pw = await recovery.recoverPassword(ans.value).catch(() => null);
+        check.disabled = false;
+        if (!pw) { msg.textContent = 'Nope — that's not it.'; ans.select(); return; }
+        msg.style.color = 'var(--ink)';
+        msg.innerHTML = `Your password is: <code>${esc(pw)}</code>`;
+        pass.value = pw;
+      };
+      check.onclick = tryAnswer;
+      ans.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); tryAnswer(); } };
+    };
+  }).catch(() => {});
   container.querySelector('#loginForm').addEventListener('submit', async e => {
     e.preventDefault();
     const btn = container.querySelector('button[type=submit]');

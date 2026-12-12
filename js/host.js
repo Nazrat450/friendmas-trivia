@@ -30,7 +30,7 @@ let tickInt = null, buzzTimer = null, introTimer = null, lastTickSec = -1;
 
 function showLogin() {
   applyBg(bgEl, { kind: 'preset', value: 'party' });
-  renderLogin(app, 'Host a game', store.login, showPicker);
+  renderLogin(app, 'Host a game', store.login, showPicker, store);
 }
 
 // ============================================================ picker

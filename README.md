@@ -35,6 +35,8 @@ After that, any computer can open the site, log in, edit trivia and host games.
 
 ## Changing the admin password
 
-The password hash is in `js/config.js` (`ADMIN_HASH`), and it is also the key that encrypts `data/`. If you change it, export your trivia first (Admin → Export), change it, then import them again and reconnect GitHub.
+Log in to Admin and press **🔑 Change password**. It re-encrypts everything in `data/` with the new password and writes the new hash into `js/config.js` (`ADMIN_HASH`) in one save. On the live site, other computers can take a few minutes to see the new password.
+
+The same form sets a security question. **Forgot password?** on the login page asks it, and the right answer shows the password. The password is stored in `data/recovery.json`, encrypted with the answer, so an answer someone could guess makes the password guessable too.
 
 Sound credits: `sounds/CREDITS.md` (all CC0 / public domain).

@@ -17,7 +17,7 @@ let saving = false;
 (async function boot() {
   await store.init();
   if (await store.restoreSession()) showList();
-  else renderLogin(app, 'Admin', store.login, showList);
+  else renderLogin(app, 'Admin', store.login, showList, store);
 })();
 
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -67,11 +67,43 @@ function wireBackendNote() {
   };
 }
 
+// ============================================================ password
+async function showPassword() {
+  if (!store.canSave()) return toast('Connect GitHub first, so the change can be saved.', 5000);
+  const question = await store.recoveryQuestion().catch(() => null);
+  $('.admin-body').innerHTML = `<form class="card login-card" id="pwForm" style="margin:0 auto">
+    <h2 style="margin:0">Change password</h2>
+    <p style="margin:0;font-weight:500">Every saved trivia set gets re-locked with the new password. Other computers will need to log in again.</p>
+    <div><label class="lbl" for="pwNew">New password</label><input class="input" id="pwNew" type="password" autocomplete="new-password" required></div>
+    <div><label class="lbl" for="pwConf">New password again</label><input class="input" id="pwConf" type="password" autocomplete="new-password" required></div>
+    <div><label class="lbl" for="pwQ">Security question (for "Forgot password?")</label><input class="input" id="pwQ" value="${esc(question || 'What is my favourite Pokémon?')}" required></div>
+    <div><label class="lbl" for="pwA">Answer</label><input class="input" id="pwA" autocomplete="off" required></div>
+    <div class="err" id="pwErr"></div>
+    <div class="row"><button class="btn btn-white grow" type="button" id="pwCancel">Cancel</button><button class="btn btn-pink grow" type="submit" id="pwSave">Change it</button></div>
+  </form>`;
+  $('#pwCancel').onclick = showList;
+  $('#pwForm').onsubmit = async e => {
+    e.preventDefault();
+    const pw = $('#pwNew').value, err = $('#pwErr'), btn = $('#pwSave');
+    if (pw !== $('#pwConf').value) return err.textContent = "The two passwords don't match.";
+    if (!$('#pwA').value.trim()) return err.textContent = 'Give the security question an answer.';
+    err.textContent = ''; btn.disabled = $('#pwCancel').disabled = true;
+    try {
+      await store.changePassword(pw, $('#pwQ').value.trim(), $('#pwA').value, (i, n) => btn.textContent = `Re-locking ${i}/${n}…`);
+      toast(store.getBackend() === 'github' ? 'Password changed! The live site can take a few minutes to catch up on other computers.' : 'Password changed!', 6000);
+      showList();
+    } catch (e) {
+      err.textContent = e.message; btn.textContent = 'Change it'; btn.disabled = $('#pwCancel').disabled = false;
+    }
+  };
+}
+
 // ============================================================ list
 async function showList() {
   Q = null; dirty = false;
-  app.innerHTML = `<div class="admin">${topBar()}<div class="admin-body"><h2 style="color:#fff">Loading…</h2></div></div>`;
+  app.innerHTML = `<div class="admin">${topBar('<button class="btn btn-xs btn-white" id="pwBtn">🔑 Change password</button>')}<div class="admin-body"><h2 style="color:#fff">Loading…</h2></div></div>`;
   wireTop();
+  $('#pwBtn').onclick = showPassword;
   let list = [];
   try { list = await store.listQuizzes(); } catch (e) { toast(e.message, 6000); }
   $('.admin-body').innerHTML = `<div style="max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:18px">

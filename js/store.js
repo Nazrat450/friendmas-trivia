@@ -3,6 +3,7 @@
 //   data/quizzes/<id>.enc     one trivia set
 //   data/media/<id>.<ext>.enc an uploaded image
 //   data/auth.enc             the GitHub token used to save from the live site
+//   data/recovery.json        security question + the password encrypted with its answer
 // Files are AES-GCM encrypted with a key derived from the admin password, so the
 // public repo doesn't give away any answers.
 //
@@ -31,16 +32,16 @@ async function deriveKey(password) {
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: te.encode(CRYPTO_SALT), iterations: 200000, hash: 'SHA-256' },
     base, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
-async function encrypt(bytes) {
+async function encrypt(bytes, k = key) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, bytes));
   const out = new Uint8Array(12 + ct.length);
   out.set(iv); out.set(ct, 12);
   return out;
 }
-async function decrypt(bytes) {
+async function decrypt(bytes, k = key) {
   const a = new Uint8Array(bytes);
-  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: a.subarray(0, 12) }, key, a.subarray(12)));
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: a.subarray(0, 12) }, k, a.subarray(12)));
 }
 const encJSON = obj => encrypt(te.encode(JSON.stringify(obj)));
 const decJSON = async bytes => JSON.parse(td.decode(await decrypt(bytes)));
@@ -70,6 +71,53 @@ export async function restoreSession() {
   } catch { return false; }
 }
 export { ADMIN_EMAIL };
+
+// ---------- Forgot password ----------
+const normAnswer = a => a.toLowerCase().replace(/[^a-z0-9]/g, '');
+async function readRecovery() {
+  const bytes = await readFile('data/recovery.json');
+  return bytes && JSON.parse(td.decode(bytes));
+}
+export const recoveryQuestion = async () => (await readRecovery())?.question || null;
+// Returns the password if the answer is right, otherwise null.
+export async function recoverPassword(answer) {
+  const r = await readRecovery();
+  if (!r) return null;
+  try { return td.decode(await decrypt(unb64(r.secret), await deriveKey(normAnswer(answer)))); }
+  catch { return null; }
+}
+
+// Re-encrypts every saved file with a key from the new password and puts the new login
+// hash in js/config.js, all in one save. Works from a logged-in session, no old password needed.
+// question/answer replace the "Forgot password?" security question.
+export async function changePassword(newPassword, question, answer, onProgress = () => {}) {
+  const newKey = await deriveKey(newPassword);
+  const newHash = await sha256(`${ADMIN_EMAIL}:${newPassword}`);
+  const paths = ['data/index.enc', 'data/auth.enc'];
+  for (const m of await listQuizzes()) {
+    paths.push(`data/quizzes/${m.id}.enc`);
+    const q = await getQuiz(m.id);
+    if (q) for (const ref of mediaRefs(q)) paths.push(mediaPath(ref));
+  }
+  // Read and re-encrypt everything before writing anything, so a failure leaves the old files intact.
+  const changes = [];
+  const unique = [...new Set(paths)];
+  for (const [i, path] of unique.entries()) {
+    onProgress(i + 1, unique.length);
+    const bytes = await readFile(path);
+    if (bytes) changes.push({ path, bytes: await encrypt(await decrypt(bytes), newKey) });
+  }
+  const secret = await encrypt(te.encode(newPassword), await deriveKey(normAnswer(answer)));
+  changes.push({ path: 'data/recovery.json', bytes: te.encode(JSON.stringify({ question, secret: b64(secret) })) });
+  const config = td.decode(await readFile('js/config.js'));
+  const updated = config.replace(/(ADMIN_HASH = ')[0-9a-f]{64}(')/, `$1${newHash}$2`);
+  if (updated === config) throw new Error('Could not find ADMIN_HASH in js/config.js');
+  changes.push({ path: 'js/config.js', bytes: te.encode(updated) }); // last, so local mode only switches once data is written
+  await commit(changes, 'Change admin password');
+  key = newKey;
+  localStorage.setItem(KEY_STORE, b64(await crypto.subtle.exportKey('raw', key)));
+  localStorage.setItem('fm_admin', newHash);
+}
 
 // ---------- Backend detection ----------
 export async function init() {

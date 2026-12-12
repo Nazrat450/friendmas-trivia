@@ -15,12 +15,13 @@ from urllib.parse import urlparse, parse_qs
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, 'data')
+CONFIG = os.path.join(ROOT, 'js', 'config.js')  # changing the admin password rewrites its hash
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 
 
 def safe_data_path(rel):
     full = os.path.normpath(os.path.join(ROOT, rel))
-    if not full.startswith(DATA + os.sep):
+    if not full.startswith(DATA + os.sep) and full != CONFIG:
         return None
     return full
 
