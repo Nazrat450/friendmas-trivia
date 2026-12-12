@@ -339,6 +339,12 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 }
 .q-move { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2.2vh; transform: translate(calc(var(--mx, 0) * 1vw), calc(var(--my, 0) * 1vh)); pointer-events: none; }
 .q-move > * { pointer-events: auto; }
+.explain-box {
+  background: var(--paper); border: 5px solid var(--ink); border-radius: 22px; box-shadow: 8px 8px 0 var(--ink);
+  padding: 2vh 2.6vw; max-width: 80%; font-weight: 600; text-align: center; line-height: 1.3; white-space: pre-line;
+  font-size: clamp(18px, 2vw, 40px);
+}
+.explain-tag { font-family: var(--display); color: var(--pink); font-size: .8em; margin-bottom: .4em; }
 .q-type-tag {
   font-family: var(--display); font-size: clamp(16px, 1.6vw, 30px); color: #fff; background: var(--pink);
   border: 3px solid var(--ink); border-radius: 12px; box-shadow: var(--shadow-sm); padding: 4px 14px 0; transform: rotate(-3deg);
@@ -541,6 +547,7 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .preview-scale .slide-title { font-size: 100px; }
 .preview-scale .slide-body { font-size: 38px; padding: 20px 40px; }
 .preview-scale .answer-reveal { font-size: 54px; }
+.preview-scale .explain-box { font-size: 32px; padding: 18px 40px; }
 
 .quiz-settings { display: flex; flex-direction: column; gap: 14px; }
 .small-note { font-size: 13px; font-weight: 500; opacity: .75; }

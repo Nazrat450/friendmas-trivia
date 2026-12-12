@@ -1,7 +1,7 @@
 import { DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, GITHUB_REPO } from './config.js';
 import { $, $$, esc, toast, rid, renderLogin, compressImage, applyBg, bgSwatchStyle, PRESETS, download } from './util.js';
 import * as store from './store.js';
-import { stageHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
+import { stageHTML, explainHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
 import { ClipPlayer } from './yt.js';
 
 const app = $('#app');
@@ -506,6 +506,9 @@ function renderEdit() {
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
       <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
+      ${q.type !== 'slide' ? `<div><label class="lbl">💡 Explanation (optional)</label>
+        <textarea class="input" id="qExplain" rows="2" placeholder="Why that's the answer…">${esc(q.explain || '')}</textarea>
+        <div class="small-note">Shows on its own page after the answer, with the right answer still marked. Tick "Show answer" under the preview to see it.</div></div>` : ''}
       ${q.type !== 'slide' ? bonusHTML(q) : ''}
       ${musicOn(q) ? '' : musicHTML}
       <div><label class="lbl">Picture (optional)</label>
@@ -532,7 +535,7 @@ function renderEdit() {
     }
     if ((t === 'buzzer' || t === 'type') && q.options) fresh.answer = q.options[Number(q.correct) || 0] || '';
     if ((t === 'buzzer' || t === 'type') && q.answer) fresh.answer = t === 'buzzer' ? String(q.answer).split('\n')[0] : q.answer;
-    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst, bonus: q.bonus });
+    if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst, bonus: q.bonus, explain: q.explain });
     Object.keys(q).forEach(k => delete q[k]);
     Object.assign(q, fresh, keep);
     rerender();
@@ -540,6 +543,7 @@ function renderEdit() {
   $('#qText').oninput = e => { q.text = e.target.value; touch(); const t = $(`#qList [data-sel="${q.id}"] .tt`); if (t) t.textContent = q.text || 'Untitled question'; drawPreview(); };
   $('#qBody') && ($('#qBody').oninput = e => { q.body = e.target.value; touch(); drawPreview(); });
   $('#qAnswer') && ($('#qAnswer').oninput = e => { q.answer = e.target.value; touch(); drawPreview(); });
+  $('#qExplain') && ($('#qExplain').oninput = e => { q.explain = e.target.value; touch(); drawPreview(); });
   $$('[data-opt]').forEach(inp => inp.oninput = () => { q.options[+inp.dataset.opt] = inp.value; touch(); drawPreview(); });
   $$('[data-cor]').forEach(r => r.onchange = () => { q.correct = +r.dataset.cor; touch(); drawPreview(); });
   $$('[data-fill]').forEach(b => b.onclick = () => { q.options = b.dataset.fill.split('|'); rerender(); });
@@ -704,7 +708,7 @@ async function drawPreview() {
   applyBg($('#pvBg'), bgURL !== null ? { kind: 'image', value: bgURL } : bg);
   const stage = $('#pvStage');
   stage.innerHTML = q
-    ? stageHTML({ ...q, image: img }, { correct: reveal && optionCount(q) ? Number(q.correct) || 0 : undefined, showAnswer: reveal })
+    ? stageHTML({ ...q, image: img }, { correct: reveal && optionCount(q) ? Number(q.correct) || 0 : undefined, showAnswer: reveal, footerHTML: reveal && q.explain?.trim() ? explainHTML(q) : '' })
     : `<div class="stage"><h1 class="logo" style="font-size:110px">FriendMas<span class="l2">Trivia</span></h1><div class="display" style="font-size:60px">${esc(Q.title)}</div></div>`;
   const fit = () => { stage.style.transform = `scale(${box.clientWidth / 1600})`; };
   fit();

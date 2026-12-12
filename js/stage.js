@@ -56,6 +56,11 @@ export function stageHTML(q, opts = {}) {
   </div>`;
 }
 
+// The host's explanation, shown under the marked answer on the page after the reveal.
+export function explainHTML(q) {
+  return `<div class="explain-box pop-in" style="animation-delay:.25s"><div class="explain-tag">💡 Explanation</div>${esc(q.explain || '')}</div>`;
+}
+
 // YouTube link -> { id, start } (start may also come from the question settings)
 export function parseYouTube(url) {
   try {

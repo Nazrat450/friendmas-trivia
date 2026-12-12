@@ -4,7 +4,7 @@ import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confe
 import * as store from './store.js';
 import { COLORS } from './creature.js';
 import { loadSounds, soundById, playSound, stopSound, preloadAll, sfx, unlockAudio, setMuted, isMuted } from './sounds.js';
-import { stageHTML, optionCount, acceptedAnswers, tagLabel, parseYouTube } from './stage.js';
+import { stageHTML, explainHTML, optionCount, acceptedAnswers, tagLabel, parseYouTube } from './stage.js';
 import { ClipPlayer } from './yt.js';
 import { avatarHTML } from './avatar.js';
 
@@ -198,13 +198,15 @@ const qTotal = () => quiz.questions.filter(q => q.type !== 'slide').length;
 function publicState(pid) {
   const q = cur();
   const now = G.pausedAt || Date.now(); // countdowns stand still while paused
+  // Phones keep showing their result while the big screen shows the explanation.
+  const phase = G.phase === 'explain' ? 'reveal' : G.phase;
   const s = {
-    code: G.code, title: G.title, phase: G.phase, qi: G.qi, paused: !!G.pausedAt,
+    code: G.code, title: G.title, phase, qi: G.qi, paused: !!G.pausedAt,
     qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(), listenLabel: G.phase === 'listen' && q ? tagLabel(q) : null,
     players: playerList().map(p => ({ pid: p.pid, name: p.name, creature: p.creature, sound: p.sound, score: p.score, delta: p.delta || 0, connected: p.connected })),
     joined: !!G.players[pid], full: playerList().length >= MAX_PLAYERS,
   };
-  if (q && G.q && (G.phase === 'question' || G.phase === 'reveal')) {
+  if (q && G.q && (phase === 'question' || phase === 'reveal')) {
     s.q = {
       key: G.q.key, type: q.type, text: q.text || '', options: (q.options || []).slice(0, optionCount(q)),
       label: tagLabel(q), category: q.category || null, round: !!q.round,
@@ -228,7 +230,7 @@ function publicState(pid) {
   }
   if (bq && G.phase === 'question') s.hasBonus = true;
   if (G.phase === 'bonus') s.bonusFor = G.players[G.q.bonusFor]?.name || '';
-  if (G.phase === 'reveal' && G.reveal) {
+  if (phase === 'reveal' && G.reveal) {
     s.reveal = {
       bonusText: G.reveal.bonusText || null,
       correctText: q.type === 'buzzer' ? (q.answer || '') : q.type === 'type' ? (acceptedAnswers(q)[0] || '') : (q.options?.[G.reveal.correct] ?? ''),
@@ -325,7 +327,11 @@ function primary() {
       else if (q.type === 'type') revealType();
       else revealBuzzNone();
       break;
-    case 'reveal': advance(); break;
+    case 'reveal':
+      if (hasExplain(q)) { G.phase = 'explain'; changed(); }
+      else advance();
+      break;
+    case 'explain': advance(); break;
     case 'scores':
       // next round starts: its scores count from here
       G.roundScored = false;
@@ -338,6 +344,7 @@ function primary() {
 // Scores and standings only come up at the end of a round: before the next round's title
 // slide, and after the last question.
 const isRound = q => q?.type === 'slide' && !!q.round;
+const hasExplain = q => q?.type !== 'slide' && !!q?.explain?.trim();
 function advance() {
   const next = G.qi + 1;
   if (G.phase !== 'scores' && G.roundScored && (next >= quiz.questions.length || isRound(quiz.questions[next]))) {
@@ -859,7 +866,7 @@ function syncPause() {
 
 function barHTML() {
   const q = cur();
-  const showQ = q && q.type !== 'slide' && ['listen', 'question', 'bonus', 'reveal'].includes(G.phase);
+  const showQ = q && q.type !== 'slide' && ['listen', 'question', 'bonus', 'reveal', 'explain'].includes(G.phase);
   return `<div class="host-bar">
     <div class="code-chip">${esc(prettyURL(joinBase()))} · <b>${esc(G.code)}</b></div>
     <span id="netState" style="opacity:.85">${netLabel()}</span>
@@ -890,7 +897,7 @@ function wireCommon() {
 function renderScreen() {
   const q = cur();
   stopClip();
-  const bg = (['listen', 'question', 'bonus', 'reveal'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
+  const bg = (['listen', 'question', 'bonus', 'reveal', 'explain'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
   applyBg(bgEl, bg);
   const ph = G.phase;
   let main = '', ctrl = '';
@@ -951,8 +958,11 @@ function renderScreen() {
     if (q.type === 'slide') ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
     else if (ph === 'question' && q.type === 'buzzer') ctrl = `<span id="judgeCtl"></span>`;
     else if (ph === 'question') ctrl = `<span class="kbd">P = peek answer${hasClip(q) ? ' · R = replay clip' : ''}</span><button class="btn btn-sm btn-white" data-act="next">Reveal now</button>`;
-    else ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
+    else ctrl = `<button class="btn btn-sm btn-green" data-act="next">${hasExplain(q) ? '💡 Explanation ▶' : 'Next ▶'}</button>`;
     if (hasClip(q)) ctrl = `<button class="btn btn-sm btn-white" id="clipBtn" title="Play the clip again (R)">🔁 Replay music</button>` + ctrl;
+  } else if (ph === 'explain') {
+    main = explainScreen(q);
+    ctrl = `<button class="btn btn-sm btn-green" data-act="next">Next ▶</button>`;
   } else if (ph === 'scores') {
     const last = G.qi + 1 >= quiz.questions.length;
     main = `<div class="stage"><h1 class="display splash-title" style="font-size:clamp(40px,4.5vw,90px)">${roundNumber() ? `Round ${roundNumber()} Scores` : last ? 'Final Scores' : 'Scoreboard'}</h1><div class="board ${playerList().length > 10 ? 'two-col' : ''}" id="board"></div></div>`;
@@ -1026,6 +1036,15 @@ function questionScreen(q) {
     buzzHTML: q.type === 'buzzer' ? `<div id="buzzArea" class="buzz-stage"></div>` : '',
     footerHTML: footer,
   }) + peek;
+}
+
+// Page after the reveal: the right answer stays marked and the explanation shows under it.
+function explainScreen(q) {
+  return stageHTML(q.type !== 'buzzer' ? { ...q, image: '' } : q, {
+    correct: optionCount(q) ? G.reveal?.correct : undefined,
+    showAnswer: q.type === 'buzzer' || q.type === 'type',
+    footerHTML: explainHTML(q),
+  });
 }
 
 // What everyone sees after a question: the answer and who got it right. Points, speed and
