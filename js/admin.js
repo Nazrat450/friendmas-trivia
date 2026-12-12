@@ -316,6 +316,7 @@ const qById = id => Q.questions.find(q => q.id === id);
 
 function renderList() {
   const el = $('#qList');
+  const scrolled = $('#items')?.scrollTop || 0; // redrawing resets the list's scroll; keep the host's place
   let n = 0;
   el.innerHTML = `
     <div class="q-item ${sel === 'settings' ? 'sel' : ''}" data-sel="settings">⚙️ <span class="tt">${esc(Q.title || 'Untitled')}</span></div>
@@ -337,6 +338,7 @@ function renderList() {
       <button class="btn btn-xs btn-pink" data-add="music">＋ 🎵 Music</button>
     </div>
     <div class="small-note">${Q.questions.filter(q => q.type !== 'slide').length} questions · drag to reorder</div>`;
+  $('#items').scrollTop = scrolled;
   $$('[data-sel]', el).forEach(it => it.onclick = () => { sel = it.dataset.sel; renderList(); renderEdit(); });
   $$('[data-add]', el).forEach(b => b.onclick = () => {
     const kind = b.dataset.add;
