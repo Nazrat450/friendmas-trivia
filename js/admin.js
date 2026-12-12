@@ -1,6 +1,7 @@
 import { DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, GITHUB_REPO } from './config.js';
 import { $, $$, esc, toast, rid, renderLogin, compressImage, applyBg, bgSwatchStyle, PRESETS, download } from './util.js';
 import * as store from './store.js';
+import { quizPDF } from './pdf.js';
 import { stageHTML, explainHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
 import { ClipPlayer } from './yt.js';
 
@@ -90,6 +91,7 @@ async function showList() {
           <button class="btn btn-xs" data-edit="${esc(m.id)}">✏️ Edit</button>
           <button class="btn btn-xs btn-white" data-dup="${esc(m.id)}">Duplicate</button>
           <button class="btn btn-xs btn-white" data-exp="${esc(m.id)}">Export</button>
+          <button class="btn btn-xs btn-white" data-pdf="${esc(m.id)}" title="Save every question and answer as a PDF on this computer">PDF</button>
           <button class="btn btn-xs btn-red" data-del="${esc(m.id)}">Delete</button>
         </div>
       </div>`).join('')}</div>`
@@ -120,6 +122,12 @@ async function showList() {
     } catch (e) { toast(e.message); b.disabled = false; }
   });
   $$('[data-exp]').forEach(b => b.onclick = () => exportQuiz(b.dataset.exp));
+  $$('[data-pdf]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Making…';
+    try { await quizPDF(await store.getQuiz(b.dataset.pdf), store.mediaURL); toast('PDF saved to your downloads'); }
+    catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = 'PDF';
+  });
 }
 
 function newQuiz() {
