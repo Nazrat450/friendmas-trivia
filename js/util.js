@@ -218,7 +218,7 @@ export function renderLogin(container, subtitle, loginFn, onSuccess, recovery) {
         check.disabled = true;
         const pw = await recovery.recoverPassword(ans.value).catch(() => null);
         check.disabled = false;
-        if (!pw) { msg.textContent = 'Nope — that's not it.'; ans.select(); return; }
+        if (!pw) { msg.textContent = "Nope — that's not it."; ans.select(); return; }
         msg.style.color = 'var(--ink)';
         msg.innerHTML = `Your password is: <code>${esc(pw)}</code>`;
         pass.value = pw;
