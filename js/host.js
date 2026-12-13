@@ -203,13 +203,45 @@ const revealTimed = q => (q.type === 'wordle' ? revealWordle() : q.type === 'typ
 // Countdowns of a minute or more show as m:ss.
 const clock = sec => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : String(sec));
 
+// The background on the big screen right now: the question's own, or the trivia's.
+const bgOwner = () => { const q = cur(); return ['listen', 'question', 'bonus', 'reveal', 'explain'].includes(G.phase) && q?.bg?.kind ? q : null; };
+const screenBg = () => bgOwner()?.bg || quiz.bg;
+// Phones show the same background. Pictures go separately, once per phone, by id: uploaded ones
+// are stored encrypted, so the host sends a smaller copy; picture links are passed straight on.
+const bgId = () => `${G.quizId}:${bgOwner()?.id || 'quiz'}`;
+function phoneBg() {
+  const b = screenBg();
+  if (b?.kind !== 'image' || /^https?:/.test(b.value || '')) return b?.kind ? b : null;
+  return { kind: 'image', id: bgId() };
+}
+const bgCopies = new Map(); // id -> Promise of a JPEG data URL
+function bgCopy(id) {
+  const [quizId, qid] = id.split(':');
+  const url = quizId === G.quizId ? (qid === 'quiz' ? quiz.bg : quiz.questions.find(q => q.id === qid)?.bg)?.value : null;
+  if (!url) return Promise.resolve('');
+  if (!bgCopies.has(id)) bgCopies.set(id, new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k);
+      c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      try { res(c.toDataURL('image/jpeg', 0.75)); } catch { res(''); }
+    };
+    img.onerror = () => res('');
+    img.src = url;
+  }));
+  return bgCopies.get(id);
+}
+
 function publicState(pid) {
   const q = cur();
   const now = G.pausedAt || Date.now(); // countdowns stand still while paused
   // Phones keep showing their result while the big screen shows the explanation.
   const phase = G.phase === 'explain' ? 'reveal' : G.phase;
   const s = {
-    code: G.code, title: G.title, phase, qi: G.qi, paused: !!G.pausedAt, finalShown: !!G.finalShown,
+    code: G.code, title: G.title, phase, qi: G.qi, paused: !!G.pausedAt, finalShown: !!G.finalShown, bg: phoneBg(),
     qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(), listenLabel: G.phase === 'listen' && q ? tagLabel(q) : null,
     players: playerList().map(p => ({ pid: p.pid, name: p.name, creature: p.creature, sound: p.sound, score: p.score, delta: p.delta || 0, connected: p.connected })),
     joined: !!G.players[pid], full: playerList().length >= MAX_PLAYERS,
@@ -292,6 +324,7 @@ function handle(pid, m) {
       break;
     }
     case 'leave': if (p && G.phase === 'lobby') removePlayer(pid); break;
+    case 'bgReq': bgCopy(String(m.id || '')).then(data => send(pid, { t: 'bgImg', id: m.id, data })); break;
   }
   if (G.pausedAt) return; // no answering or buzzing while paused
   switch (m.t) {
@@ -1000,8 +1033,7 @@ function wireCommon() {
 function renderScreen() {
   const q = cur();
   stopClip();
-  const bg = (['listen', 'question', 'bonus', 'reveal', 'explain'].includes(G.phase) && q?.bg?.kind) ? q.bg : quiz.bg;
-  applyBg(bgEl, bg);
+  applyBg(bgEl, screenBg());
   const ph = G.phase;
   let main = '', ctrl = '';
 

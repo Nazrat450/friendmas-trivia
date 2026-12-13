@@ -1,6 +1,6 @@
 import { PEER_PREFIX, NAME_MAX } from './config.js';
 import { Peer } from './net.js';
-import { $, $$, esc, toast, rid, ordinal, keepAwake } from './util.js';
+import { $, $$, esc, toast, rid, ordinal, keepAwake, applyBg } from './util.js';
 import { creatureSVG, randomCreature } from './creature.js';
 import { loadSounds, playSound, primeSound } from './sounds.js';
 import { SHAPES, WORDLE_TRIES } from './stage.js';
@@ -143,6 +143,7 @@ function onMessage(m) {
       : S.phase === 'bonus' && S.bonus && S.bonus.remaining !== null ? performance.now() + S.bonus.remaining : null;
     onState();
   }
+  else if (m.t === 'bgImg') { bgImgs[m.id] = typeof m.data === 'string' && m.data.startsWith('data:image/') ? m.data : ''; syncBg(); }
   else if (m.t === 'error') {
     joinError = m.msg;
     if (m.field === 'sound') me.sound = '';
@@ -167,6 +168,7 @@ function leave(msg) {
   try { conn?.close(); } catch {}
   S = null;
   syncPaused();
+  syncBg();
   showJoin(msg);
 }
 
@@ -182,6 +184,24 @@ function setOverlay(on) {
 }
 
 // ============================================================ state → screen
+// Same background as the big screen. Pictures arrive separately, once each (see bgReq on the host);
+// until one has arrived the background stays as it was.
+const bgLayer = $('#bg');
+const bgImgs = {};          // picture id -> data URL ('' while waiting)
+let bgSig = '';
+function syncBg() {
+  let b = S?.bg || null;
+  if (b?.kind === 'image' && b.id) {
+    if (!(b.id in bgImgs)) { bgImgs[b.id] = ''; send({ t: 'bgReq', id: b.id }); }
+    if (!bgImgs[b.id]) return;
+    b = { kind: 'image', value: bgImgs[b.id] };
+  }
+  const sig = JSON.stringify(b);
+  if (sig === bgSig) return;
+  bgSig = sig;
+  applyBg(bgLayer, b);
+}
+
 // Paused: cover the screen (without redrawing it, so a half-typed answer survives).
 function syncPaused() {
   const on = !!(S?.paused && S.joined);
@@ -197,6 +217,7 @@ function syncPaused() {
 
 function onState() {
   syncPaused();
+  syncBg();
   if (!S) return;
   const joined = S.joined;
   if (joined && me.joinedCode !== me.code) { me.joinedCode = me.code; saveMe(); keepAwake(); }
