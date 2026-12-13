@@ -4,7 +4,7 @@ import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confe
 import * as store from './store.js';
 import { COLORS } from './creature.js';
 import { loadSounds, soundById, playSound, stopSound, preloadAll, sfx, unlockAudio, setMuted, isMuted } from './sounds.js';
-import { stageHTML, explainHTML, optionCount, acceptedAnswers, tagLabel, parseYouTube } from './stage.js';
+import { stageHTML, explainHTML, optionCount, acceptedAnswers, tagLabel, parseYouTube, WORDLE_TRIES, wordleWord, wordleMark, wordleMini, wordList } from './stage.js';
 import { ClipPlayer } from './yt.js';
 import { avatarHTML } from './avatar.js';
 
@@ -87,6 +87,7 @@ async function loadQuiz(id) {
   quiz.questions = quiz.questions || [];
   // Preload images so they pop in instantly.
   quiz.questions.forEach(q => { [q.image, q.bg?.kind === 'image' && q.bg.value].forEach(u => { if (u) new Image().src = u; }); });
+  quiz.questions.forEach(q => { if (q.type === 'wordle') wordList(wordleWord(q).length); });
 }
 
 async function newGame(id) {
@@ -173,7 +174,7 @@ function setupConn(conn) {
       lastSeen.delete(pid);
       if (G.players[pid]) { G.players[pid].connected = false; changed(); }
       const q = cur();
-      if (G.phase === 'question' && q && (optionCount(q) || q.type === 'type') && allAnswered()) (q.type === 'type' ? revealType() : revealMC());
+      if (G.phase === 'question' && isTimed(q) && allAnswered()) revealTimed(q);
     }
   };
   conn.on('close', gone);
@@ -196,6 +197,11 @@ const playerList = () => G.order.map(id => G.players[id]).filter(Boolean);
 const activePlayers = () => playerList().filter(p => p.connected);
 const qNumber = i => quiz.questions.slice(0, i + 1).filter(q => q.type !== 'slide').length;
 const qTotal = () => quiz.questions.filter(q => q.type !== 'slide').length;
+// Questions everyone answers on their phone against the clock.
+const isTimed = q => !!q && (optionCount(q) > 0 || q.type === 'type' || q.type === 'wordle');
+const revealTimed = q => (q.type === 'wordle' ? revealWordle() : q.type === 'type' ? revealType() : revealMC());
+// Countdowns of a minute or more show as m:ss.
+const clock = sec => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : String(sec));
 
 function publicState(pid) {
   const q = cur();
@@ -215,7 +221,12 @@ function publicState(pid) {
       remaining: G.q.endsAt ? Math.max(0, G.q.endsAt - now) : null,
     };
     const a = G.q.answers[pid];
-    s.myAnswer = a ? (a.text ?? a.choice) : null;
+    s.myAnswer = a ? (a.text ?? a.choice ?? null) : null;
+    if (q.type === 'wordle') {
+      s.q.len = wordleWord(q).length;
+      const w = G.q.wordle?.[pid];
+      s.myWordle = { guesses: w?.guesses || [], solved: !!w?.solved };
+    }
     if (q.type === 'buzzer') {
       const b = G.q.buzz;
       s.buzz = { current: b.current, queue: b.queue.map(x => x.pid), locked: b.locked, resolved: b.resolved };
@@ -235,7 +246,7 @@ function publicState(pid) {
   if (phase === 'reveal' && G.reveal) {
     s.reveal = {
       bonusText: G.reveal.bonusText || null,
-      correctText: q.type === 'buzzer' ? (q.answer || '') : q.type === 'type' ? (acceptedAnswers(q)[0] || '') : (q.options?.[G.reveal.correct] ?? ''),
+      correctText: q.type === 'buzzer' ? (q.answer || '') : q.type === 'type' ? (acceptedAnswers(q)[0] || '') : q.type === 'wordle' ? wordleWord(q) : (q.options?.[G.reveal.correct] ?? ''),
       correct: G.reveal.correct ?? null,
       mine: G.reveal.results?.[pid] || null,
       fastest: G.reveal.fastest || null, winner: G.reveal.winner || null,
@@ -287,6 +298,7 @@ function handle(pid, m) {
     case 'answer': return onAnswer(pid, m);
     case 'buzz': return onBuzz(pid, m);
     case 'bonus': return onBonus(pid, m);
+    case 'wordle': return onWordle(pid, m);
   }
 }
 
@@ -325,8 +337,7 @@ function primary() {
     case 'bonus': finishBuzzBonus(); break;
     case 'question':
       if (q.type === 'slide') advance();
-      else if (optionCount(q)) revealMC();
-      else if (q.type === 'type') revealType();
+      else if (isTimed(q)) revealTimed(q);
       else revealBuzzNone();
       break;
     case 'reveal':
@@ -377,7 +388,7 @@ function startQuestion(i) {
   G.q = {
     key: `q${i}-${Date.now().toString(36)}`, startedAt: Date.now(),
     endsAt: time > 0 && !listen ? Date.now() + time * 1000 : 0, time,
-    answers: {}, bonus: {}, buzz: { queue: [], locked: [], current: null, resolved: null },
+    answers: {}, bonus: {}, wordle: {}, buzz: { queue: [], locked: [], current: null, resolved: null },
   };
   playerList().forEach(p => p.delta = 0);
   if (q.type !== 'slide') G.roundScored = true;
@@ -505,7 +516,7 @@ function onAnswer(pid, m) {
   changed();
   if (allAnswered()) {
     const key = G.q.key;
-    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) (q.type === 'type' ? revealType() : revealMC()); }, 900);
+    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) revealTimed(q); }, 900);
   }
 }
 const allAnswered = () => {
@@ -517,7 +528,7 @@ const allAnswered = () => {
 // Timed questions: anyone who answers gets the bonus question on their phone, on the same
 // countdown. Buzzer questions: whoever gets it right gets the bonus, with its own timer.
 // Each correct bonus answer is worth a flat number of points.
-const bonusOf = q => (q && q.type !== 'slide' && q.bonus && String(q.bonus.text || '').trim() ? q.bonus : null);
+const bonusOf = q => (q && q.type !== 'slide' && q.type !== 'wordle' && q.bonus && String(q.bonus.text || '').trim() ? q.bonus : null);
 const bonusAnswerText = bq => (bq.type === 'type' ? acceptedAnswers(bq)[0] || '' : bq.options?.[Number(bq.correct) || 0] ?? '');
 
 function onBonus(pid, m) {
@@ -543,7 +554,7 @@ function onBonus(pid, m) {
   changed();
   if (allAnswered()) {
     const key = G.q.key;
-    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) (q.type === 'type' ? revealType() : revealMC()); }, 900);
+    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) revealTimed(q); }, 900);
   }
 }
 
@@ -635,6 +646,71 @@ function toggleTyped(pid) {
   sfx(x.correct ? 'correct' : 'wrong');
   renderedKey = '';
   changed();
+}
+
+// ---------- Wordle ----------
+// Phones send each guess (already checked against the word list); the host colours it, so the
+// word itself never leaves this screen until the reveal.
+function onWordle(pid, m) {
+  const q = cur();
+  if (G.phase !== 'question' || q?.type !== 'wordle' || !G.q || m.key !== G.q.key || !G.players[pid]) return;
+  const word = wordleWord(q), guess = String(m.guess || '').toUpperCase();
+  if (!/^[A-Z]+$/.test(guess) || guess.length !== word.length) return;
+  const w = (G.q.wordle ||= {})[pid] ||= { guesses: [], solved: false };
+  if (w.solved || w.guesses.length >= WORDLE_TRIES || Number(m.n) !== w.guesses.length) return; // m.n stops a resent guess counting twice
+  // Like Wordle, a guess has to be a real word (the answer always counts, even if the list hasn't got it).
+  const words = wordList(word.length);
+  if (guess !== word && words?.size && !words.has(guess)) return send(pid, { t: 'wordleBad', key: G.q.key, n: w.guesses.length });
+  w.guesses.push({ w: guess, r: wordleMark(guess, word) });
+  w.solved = guess === word;
+  sfx(w.solved ? 'correct' : 'answer');
+  if (w.solved || w.guesses.length >= WORDLE_TRIES) { w.ms = sanitizeMs(m); G.q.answers[pid] = { done: true, ms: w.ms }; }
+  changed();
+  if (allAnswered()) {
+    const key = G.q.key;
+    setTimeout(() => { if (G?.phase === 'question' && G.q?.key === key) revealWordle(); }, 1500);
+  }
+}
+
+// Everyone who solved it is ranked by fewest guesses, then by time, and scored like any
+// other question: best gets points + step × players, each next one a step less.
+function revealWordle() {
+  const q = cur();
+  const { base, step } = pts(q);
+  const W = G.q.wordle || {};
+  const list = Object.entries(W).map(([pid, w]) => ({ pid, correct: w.solved, ms: w.guesses.length * 1e8 + (w.ms || 0) }));
+  const sc = scoreCorrect(list, base, step, playerList().length);
+  const results = {};
+  let fastest = null;
+  for (const p of playerList()) {
+    const w = W[p.pid];
+    const tries = w?.guesses.length || 0;
+    const r = { correct: !!w?.solved, ms: tries ? (w.ms ?? 0) : null, tries, grid: (w?.guesses || []).map(g => g.r), points: sc[p.pid]?.points || 0, rank: sc[p.pid]?.rank || 0 };
+    results[p.pid] = r;
+    p.score += r.points;
+    p.delta = r.points;
+    if (r.rank === 1) fastest = p.pid;
+  }
+  G.reveal = { results, fastest, wordle: true, correctCount: Object.values(results).filter(r => r.correct).length };
+  G.phase = 'reveal';
+  sfx('reveal');
+  changed();
+}
+
+function wordleFooter(r) {
+  const players = playerList();
+  const order = p => { const x = r.results[p.pid] || {}; return x.correct ? x.tries * 1e9 + (x.ms || 0) : 1e12 + (x.tries ? 0 : 1); };
+  const ordered = players.slice().sort((a, b) => order(a) - order(b));
+  return `<div class="fastest-banner pop-in">${r.correctCount ? `✔ ${r.correctCount} of ${players.length} solved it` : 'Nobody solved it! 😱'}</div>
+    <div class="results-row ${ordered.length > 10 ? 'many' : ''}">${ordered.map((p, i) => {
+      const x = r.results[p.pid] || {};
+      return `<div class="res-card pop-in ${x.correct ? '' : 'wrong'}" style="animation-delay:${.6 + i * .07}s">
+        <div class="c">${cr(p, { mood: x.correct ? 'happy' : 'sad' })}</div>
+        <div class="nm">${esc(p.name)}</div>
+        ${x.grid?.length ? wordleMini(x.grid) : ''}
+        <div class="pt">${x.correct ? `✔ ${x.tries}/${WORDLE_TRIES}` : x.tries ? '✗' : 'No guesses'}</div>
+      </div>`;
+    }).join('')}</div>`;
 }
 
 function onBuzz(pid, m) {
@@ -739,7 +815,7 @@ function sweepOffline() {
   if (!dropped) return;
   changed();
   const q = cur();
-  if (G.phase === 'question' && q && (optionCount(q) || q.type === 'type') && allAnswered()) (q.type === 'type' ? revealType() : revealMC());
+  if (G.phase === 'question' && isTimed(q) && allAnswered()) revealTimed(q);
 }
 
 function tick() {
@@ -758,12 +834,11 @@ function tick() {
   const sec = Math.max(0, Math.ceil(left / 1000));
   const bar = $('#timerBar'), numEl = $('#timerNum');
   if (bar) bar.style.transform = `scaleX(${Math.max(0, Math.min(1, left / (G.q.time * 1000)))})`;
-  if (numEl) { numEl.textContent = sec; numEl.classList.toggle('hurry', sec <= 5); }
+  if (numEl) { numEl.textContent = clock(sec); numEl.classList.toggle('hurry', sec <= 5); }
   if (sec !== lastTickSec) { lastTickSec = sec; if (sec <= 5 && sec > 0) sfx('tick'); }
   if (left <= 0) {
     const q = cur();
-    if (optionCount(q)) revealMC();
-    else if (q.type === 'type') revealType();
+    if (isTimed(q)) revealTimed(q);
     else if (q.type === 'buzzer' && !G.q.buzz.current && !buzzTimer) revealBuzzNone();
   }
 }
@@ -1050,20 +1125,22 @@ function drawQR() {
 function questionScreen(q) {
   const reveal = G.phase === 'reveal';
   if (q.type === 'slide') return stageHTML(q, { footerHTML: awardHTML(q) });
-  const peekText = q.type === 'buzzer' ? q.answer : q.type === 'type' ? acceptedAnswers(q).join(' / ') : q.options?.[Number(q.correct) || 0];
-  const timer = G.q.endsAt && !reveal ? `<div class="timer-wrap"><div class="timer-bar"><i id="timerBar"></i></div><div class="timer-num" id="timerNum">${G.q.time}</div></div>` : '';
+  const peekText = q.type === 'buzzer' ? q.answer : q.type === 'type' ? acceptedAnswers(q).join(' / ') : q.type === 'wordle' ? wordleWord(q) : q.options?.[Number(q.correct) || 0];
+  const timer = G.q.endsAt && !reveal ? `<div class="timer-wrap"><div class="timer-bar"><i id="timerBar"></i></div><div class="timer-num" id="timerNum">${clock(G.q.time)}</div></div>` : '';
   let pickersHTML;
   if (reveal && optionCount(q)) {
     pickersHTML = (q.options || []).slice(0, optionCount(q)).map((_, i) =>
       playerList().filter(p => G.reveal.results[p.pid]?.choice === i).map(p => `<span class="pk" title="${esc(p.name)}">${cr(p, { still: true })}</span>`).join(''));
   }
   const bonusHint = !reveal && bonusOf(q) ? `<div class="bonus-hint pop-in">🎁 ${q.type === 'buzzer' ? 'Get it right to unlock a bonus question!' : 'Answer to unlock a bonus question on your phone!'}</div>` : '';
-  const footer = (reveal ? revealFooter(q) : (optionCount(q) || q.type === 'type' ? `${timer}${bonusHint}<div class="answered-row" id="answered"></div>` : timer + bonusHint)) + clipHTML(q);
+  const footer = (reveal ? revealFooter(q)
+    : q.type === 'wordle' ? `${timer}<div class="wd-boards ${playerList().length > 10 ? 'many' : ''}" id="wdBoards"></div>`
+    : isTimed(q) ? `${timer}${bonusHint}<div class="answered-row" id="answered"></div>` : timer + bonusHint) + clipHTML(q);
   const peek = `<div class="peek-box hidden" id="peekBox" style="position:fixed;left:18px;bottom:18px;z-index:20">Answer: ${esc(peekText || '—')}</div>`;
   return stageHTML(reveal && q.type !== 'buzzer' ? { ...q, image: '' } : q, {
     correct: reveal && optionCount(q) ? G.reveal.correct : undefined,
     pickersHTML,
-    showAnswer: reveal && (q.type === 'buzzer' || q.type === 'type'),
+    showAnswer: reveal && (q.type === 'buzzer' || q.type === 'type' || q.type === 'wordle'),
     buzzHTML: q.type === 'buzzer' ? `<div id="buzzArea" class="buzz-stage"></div>` : '',
     footerHTML: footer,
   }) + peek;
@@ -1073,7 +1150,7 @@ function questionScreen(q) {
 function explainScreen(q) {
   return stageHTML(q.type !== 'buzzer' ? { ...q, image: '' } : q, {
     correct: optionCount(q) ? G.reveal?.correct : undefined,
-    showAnswer: q.type === 'buzzer' || q.type === 'type',
+    showAnswer: q.type === 'buzzer' || q.type === 'type' || q.type === 'wordle',
     footerHTML: explainHTML(q),
   });
 }
@@ -1085,6 +1162,7 @@ function revealFooter(q) {
   const bq = bonusOf(q);
   const bonusLine = bq ? `<div class="bonus-reveal pop-in">🎁 Bonus answer: <b>${esc(r.bonusText || bonusAnswerText(bq))}</b></div>` : '';
   if (q.type === 'buzzer') return bonusLine;
+  if (q.type === 'wordle') return wordleFooter(r);
   const typed = !!r.typed;
   const players = playerList();
   const ordered = players.slice().sort((a, b) => (r.results[b.pid]?.correct ? 1 : 0) - (r.results[a.pid]?.correct ? 1 : 0));
@@ -1283,6 +1361,17 @@ function update() {
     }));
   }
   if (q?.type === 'buzzer' && (ph === 'question' || ph === 'reveal')) updateBuzz(q);
+  if (q?.type === 'wordle' && ph === 'question') {
+    const boards = $('#wdBoards');
+    const blank = '-'.repeat(wordleWord(q).length);
+    if (boards) syncChildren(boards, playerList().map(p => {
+      const w = G.q.wordle?.[p.pid], rows = (w?.guesses || []).map(g => g.r);
+      const status = w?.solved ? '✔' : rows.length >= WORDLE_TRIES ? '✗' : '';
+      return { key: p.pid, sig: JSON.stringify([rows, status, p.connected]), html: `<div class="wd-board ${status ? 'done' : ''} ${w?.solved ? 'solved' : ''}">
+        <div class="who"><span class="c">${cr(p, { still: !status, mood: w?.solved ? 'happy' : '' })}</span><span class="n">${esc(p.name)}</span>${status ? `<b>${status}</b>` : ''}</div>
+        ${wordleMini(rows.concat(Array(WORDLE_TRIES - rows.length).fill(blank)))}</div>` };
+    }));
+  }
 }
 
 function soundLabel(id) {

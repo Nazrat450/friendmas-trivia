@@ -3,7 +3,7 @@ import { Peer } from './net.js';
 import { $, $$, esc, toast, rid, ordinal, keepAwake } from './util.js';
 import { creatureSVG, randomCreature } from './creature.js';
 import { loadSounds, playSound, primeSound } from './sounds.js';
-import { SHAPES } from './stage.js';
+import { SHAPES, WORDLE_TRIES } from './stage.js';
 import { avatarHTML, usePhotos, photoFromFile } from './avatar.js';
 
 const app = $('#app');
@@ -28,6 +28,8 @@ let buzzSoundFor = null;     // question key we already played our buzzer sound 
 let reconnectTimer = null;
 let joinError = '';
 let pendingBonus = null;     // { key, value } bonus answer sent but not yet confirmed
+let pendingGuess = null;     // { key, n, w } Wordle guess sent but not yet coloured by the host
+let wd = { key: null, typed: '', shown: 0 }; // Wordle: letters typed in the current row
 me.photo = me.photo || localStorage.getItem('fm_photo') || '';
 
 // This phone's own icon (the host never sends photos back, to keep updates small).
@@ -148,6 +150,13 @@ function onMessage(m) {
     viewSig = '';
     onState();
     toast(m.msg);
+  } else if (m.t === 'wordleBad') {
+    if (pendingGuess?.key !== m.key || pendingGuess.n !== m.n) return;
+    wd.typed = pendingGuess.w;
+    pendingGuess = null;
+    viewSig = ''; onState();
+    toast('Not in the word list');
+    shake();
   } else if (m.t === 'kicked') { leave('You were removed from the game.'); }
   else if (m.t === 'ended') { leave('The host ended the game. Thanks for playing!'); }
 }
@@ -303,6 +312,7 @@ function gameView() {
       ? { sig: 'round' + q.key, html: `${cr('happy')}<h2 class="display status-title">🏁 ${esc(q.text || 'New round!')}</h2><p class="status-sub">Eyes on the big screen!</p>` }
       : { sig: 'slide' + q.key, html: `${cr('')}<h2 class="display status-title">👀 Eyes on the big screen!</h2>` };
     if (q.type === 'buzzer') return buzzerView(q, p);
+    if (q.type === 'wordle') return wordleView(q);
     if (S.bonus && S.myAnswer !== null) return bonusView(cr);
     if (q.type === 'type') return typeView(q, cr);
     const answered = S.myAnswer !== null ? S.myAnswer : (pendingAnswer?.key === q.key ? pendingAnswer.choice : null);
@@ -340,6 +350,16 @@ function gameView() {
 
   if (ph === 'reveal' && S.reveal && S.q) {
     const r = S.reveal, mine = r.mine || {};
+    if (S.q.type === 'wordle') {
+      const guesses = S.myWordle?.guesses || [];
+      return {
+        sig: 'rv' + S.q.key + mine.correct,
+        html: `${mine.correct ? `<div class="result-banner good pop-in">Solved in ${mine.tries}!</div>` : `<div class="result-banner ${guesses.length ? 'bad' : 'meh'} pop-in">${guesses.length ? 'Not this time!' : 'No guesses!'}</div>`}
+          <p class="status-sub">The word was</p>
+          <div class="wd-grid" style="--len:${r.correctText.length}">${wdRow(r.correctText, 'g'.repeat(r.correctText.length), r.correctText.length)}</div>
+          ${guesses.length ? `<div class="wd-grid small" style="--len:${r.correctText.length}">${guesses.map(g => wdRow(g.w, g.r, g.w.length)).join('')}</div>` : ''}`
+      };
+    }
     if (S.q.type === 'buzzer') {
       const w = S.players.find(x => x.pid === r.winner);
       let html;
@@ -492,6 +512,67 @@ function buzzerView(q, p) {
   };
 }
 
+// ---------- Wordle ----------
+// Typing stays on the phone until Enter; the host checks the guess is a real word and colours it.
+const KB_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', '+ZXCVBNM-']; // + = Enter, - = delete
+const wdTiles = (letters, marks, len) => Array.from({ length: len }, (_, i) => `<span class="wd-t ${marks ? marks[i] : letters[i] ? 'on' : ''}" ${marks ? `style="animation-delay:${i * .2}s"` : ''}>${esc(letters[i] || '')}</span>`).join('');
+const wdRow = (letters, marks, len, cls = '') => `<div class="wd-row ${cls}">${wdTiles(letters, marks, len)}</div>`;
+const shake = () => { const r = $('#wdNow'); if (!r) return; r.classList.remove('shake'); void r.offsetWidth; r.classList.add('shake'); };
+
+function wordleView(q) {
+  const mine = S.myWordle || { guesses: [], solved: false };
+  const len = q.len || 5, n = mine.guesses.length;
+  if (wd.key !== q.key) wd = { key: q.key, typed: '', shown: n };
+  if (pendingGuess && (pendingGuess.key !== q.key || n > pendingGuess.n)) pendingGuess = null;
+  const late = deadline !== null && deadline - performance.now() <= 0;
+  const over = mine.solved || n >= WORDLE_TRIES || late;
+  const fresh = wd.shown; // rows from here on are new: flip them in
+  wd.shown = n;
+  const rows = mine.guesses.map((g, i) => wdRow(g.w, g.r, len, i >= fresh ? 'flip' : ''));
+  if (!over) rows.push(pendingGuess ? wdRow(pendingGuess.w, null, len, 'wait') : `<div class="wd-row" id="wdNow">${wdTiles(wd.typed, null, len)}</div>`);
+  while (rows.length < WORDLE_TRIES) rows.push(wdRow('', null, len));
+  // Keyboard colours: the best each letter has had (green beats yellow beats grey).
+  const best = {}, rank = { g: 3, y: 2, b: 1 };
+  mine.guesses.forEach(g => [...g.w].forEach((c, i) => { if (rank[g.r[i]] > (rank[best[c]] || 0)) best[c] = g.r[i]; }));
+  const kb = KB_ROWS.map(r => `<div class="wd-kr">${[...r].map(k => k === '+' ? '<button class="wd-k wide" data-k="Enter">Enter</button>'
+    : k === '-' ? '<button class="wd-k wide" data-k="Backspace">⌫</button>'
+    : `<button class="wd-k ${best[k] || ''}" data-k="${k}">${k}</button>`).join('')}</div>`).join('');
+  const done = mine.solved ? `🎉 Solved in ${n}!` : late ? "⏰ Time's up!" : 'Out of guesses!';
+  return {
+    sig: 'wd' + q.key + n + (pendingGuess ? 'p' : '') + (over ? (late ? 'l' : 'o') : ''),
+    html: `<div class="timer-pill ${deadline === null ? 'hidden' : ''}" id="ptimer">…</div>
+      <div class="q-phone">${esc(q.text || 'Guess the word!')}</div>
+      <div class="wd-grid" style="--len:${len}">${rows.join('')}</div>
+      ${over ? `<div class="result-banner ${mine.solved ? 'good' : 'meh'} pop-in">${done}</div><p class="status-sub">Waiting for everyone else…</p>` : `<div class="wd-kb">${kb}</div>`}`,
+    after() { $$('[data-k]').forEach(b => b.onclick = () => wordleKey(b.dataset.k)); }
+  };
+}
+
+function wordleKey(k) {
+  const q = S?.q, row = $('#wdNow');
+  if (!row || q?.type !== 'wordle' || pendingGuess) return;
+  if (k === 'Enter') {
+    if (wd.typed.length < q.len) { toast('Not enough letters'); return shake(); }
+    const n = S.myWordle?.guesses.length || 0;
+    const sent = pendingGuess = { key: q.key, n, w: wd.typed };
+    send({ t: 'wordle', key: q.key, guess: wd.typed, n, ms: Math.round(performance.now() - shownAt[q.key]) });
+    wd.typed = '';
+    navigator.vibrate?.(30);
+    // No answer from the host (dropped connection)? Give the letters back so it can be sent again.
+    setTimeout(() => { if (pendingGuess === sent) { pendingGuess = null; if ((S?.myWordle?.guesses.length || 0) === n) wd.typed = sent.w; viewSig = ''; onState(); } }, 6000);
+    viewSig = ''; onState();
+    return;
+  }
+  if (k === 'Backspace') wd.typed = wd.typed.slice(0, -1);
+  else if (/^[a-z]$/i.test(k) && wd.typed.length < q.len) wd.typed += k.toUpperCase();
+  else return;
+  row.innerHTML = wdTiles(wd.typed, null, q.len);
+}
+document.addEventListener('keydown', e => {
+  if (!$('#wdNow') || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, textarea')) return;
+  if (e.key === 'Enter' || e.key === 'Backspace' || /^[a-z]$/i.test(e.key)) { e.preventDefault(); wordleKey(e.key); }
+});
+
 // Heartbeat so the host knows we're still here; say goodbye when the tab closes.
 setInterval(() => { if (S?.joined) send({ t: 'ping' }); }, 3000);
 window.addEventListener('pagehide', e => { if (!e.persisted) { try { conn?.close(); } catch {} } });
@@ -501,7 +582,7 @@ setInterval(() => {
   const el = $('#ptimer');
   if (!el || deadline === null) return;
   const left = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-  el.textContent = left;
+  el.textContent = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : left;
   // Out of time with something typed? Send it rather than lose it.
   const typed = $('#typeIn');
   if (typed && typed.value.trim() && deadline - performance.now() < 700) $('#typeForm').requestSubmit();

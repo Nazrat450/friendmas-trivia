@@ -2,7 +2,7 @@ import { DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, GITHUB_REPO } from './confi
 import { $, $$, esc, toast, rid, renderLogin, compressImage, applyBg, bgSwatchStyle, PRESETS, download } from './util.js';
 import * as store from './store.js';
 import { quizPDF } from './pdf.js';
-import { stageHTML, explainHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube } from './stage.js';
+import { stageHTML, explainHTML, optionCount, SHAPES, TYPE_LABEL, CATEGORIES, parseYouTube, wordleWord, WORDLE_TRIES } from './stage.js';
 import { ClipPlayer } from './yt.js';
 
 const app = $('#app');
@@ -235,6 +235,7 @@ function newQuestion(type) {
   if (type === 'mc2') return { ...base, options: ['True', 'False'], correct: 0, time: Q?.time ?? DEFAULT_TIME, points: DEFAULT_POINTS, step: DEFAULT_STEP };
   if (type === 'buzzer') return { ...base, answer: '', time: 0, points: DEFAULT_POINTS, step: DEFAULT_STEP, penalty: 0 };
   if (type === 'type') return { ...base, category: 'custom', label: '', answer: '', time: 30, points: DEFAULT_POINTS, step: DEFAULT_STEP };
+  if (type === 'wordle') return { ...base, answer: '', time: 240, points: DEFAULT_POINTS, step: DEFAULT_STEP };
   return { ...base, body: '' };
 }
 
@@ -376,8 +377,8 @@ function renderList() {
       return `<div class="q-item ${sel === q.id ? 'sel' : ''} ${q.round ? 'round-item' : ''} ${ticked.has(q.id) ? 'ticked' : ''}" data-sel="${q.id}" draggable="true" data-idx="${i}">
         ${moveMode ? `<input type="checkbox" class="tick" tabindex="-1" ${ticked.has(q.id) ? 'checked' : ''}>` : ''}
         <input class="num card-num" value="${i + 1}" inputmode="numeric" title="Card number: type a new number to move this card there">
-        <span class="tt">${esc(q.text || (q.round ? 'New round' : q.type === 'slide' ? 'Slide' : 'Untitled question'))}</span>
-        <span class="type-badge ${q.type}">${qn ? `Q${qn} ` : ''}${q.award ? '🏅' : ''}${q.bonus ? '🎁' : ''}${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${q.round ? 'ROUND' : { mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', slide: 'SLIDE' }[q.type]}</span>
+        <span class="tt">${esc(q.text || (q.round ? 'New round' : q.type === 'slide' ? 'Slide' : q.type === 'wordle' ? 'Wordle' : 'Untitled question'))}</span>
+        <span class="type-badge ${q.type}">${qn ? `Q${qn} ` : ''}${q.award ? '🏅' : ''}${q.bonus ? '🎁' : ''}${musicOn(q) ? '🎵▶' : q.audio || q.youtube ? '🎵' : ''}${q.round ? 'ROUND' : { mc4: 'ABCD', mc2: 'A/B', buzzer: 'BUZZ', type: 'TYPE', wordle: 'WORDLE', slide: 'SLIDE' }[q.type]}</span>
       </div>`;
     }).join('')}</div>
     <div class="small-note" style="font-weight:700">Add:</div>
@@ -386,6 +387,7 @@ function renderList() {
       <button class="btn btn-xs btn-purple" data-add="mc2">＋ 2 Choice</button>
       <button class="btn btn-xs btn-red" data-add="buzzer">＋ Buzzer</button>
       <button class="btn btn-xs btn-green" data-add="type">＋ Type Answer</button>
+      <button class="btn btn-xs btn-green" data-add="wordle" title="Players guess a word you pick, Wordle-style, on their phones">＋ Wordle</button>
       <button class="btn btn-xs" data-add="slide" style="background:var(--orange)">＋ Slide</button>
       <button class="btn btn-xs btn-white" data-add="round" title="A round title screen. Scores are only shown at the end of each round">＋ 🏁 Round</button>
       <button class="btn btn-xs btn-pink" data-add="music">＋ 🎵 Music</button>
@@ -620,15 +622,18 @@ function renderEdit() {
       </div>` : '';
   el.innerHTML = `<div class="card" style="display:flex;flex-direction:column;gap:14px">
       <div class="row wrap">
-        <div class="type-pick">${['mc4', 'mc2', 'buzzer', 'type', 'slide'].map(t => `<button data-type="${t}" class="${q.type === t ? 'sel' : ''}">${TYPE_LABEL[t]}</button>`).join('')}<button id="musicBtn" class="music ${musicOn(q) ? 'sel' : ''}" title="Music question: the song plays first, then the question appears">🎵 Music</button></div>
+        <div class="type-pick">${['mc4', 'mc2', 'buzzer', 'type', 'wordle', 'slide'].map(t => `<button data-type="${t}" class="${q.type === t ? 'sel' : ''}">${TYPE_LABEL[t]}</button>`).join('')}<button id="musicBtn" class="music ${musicOn(q) ? 'sel' : ''}" title="Music question: the song plays first, then the question appears">🎵 Music</button></div>
         <div class="grow"></div>
         <button class="btn btn-xs btn-white" id="upBtn" ${idx === 0 ? 'disabled' : ''}>↑</button>
         <button class="btn btn-xs btn-white" id="downBtn" ${idx === Q.questions.length - 1 ? 'disabled' : ''}>↓</button>
         <button class="btn btn-xs btn-white" id="dupBtn">Duplicate</button>
         <button class="btn btn-xs btn-red" id="delBtn">Delete</button>
       </div>
-      <div><label class="lbl">${q.round ? 'Round title' : q.type === 'slide' ? 'Slide title' : 'Question'}</label>
-        <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
+      <div><label class="lbl">${q.round ? 'Round title' : q.type === 'slide' ? 'Slide title' : q.type === 'wordle' ? 'Hint (optional, shows on the TV and phones)' : 'Question'}</label>
+        <textarea class="input" id="qText" rows="2" placeholder="${q.type === 'slide' ? 'e.g. Round 2: Movies!' : q.type === 'wordle' ? 'Guess the word!' : 'Type your question…'}">${esc(q.text)}</textarea></div>
+      ${q.type === 'wordle' ? `<div><label class="lbl">The word</label>
+        <input class="input" id="qWord" maxlength="10" value="${esc(wordleWord(q))}" placeholder="e.g. SANTA" autocapitalize="characters" spellcheck="false" style="font-family:var(--display);font-size:26px;letter-spacing:.15em;text-transform:uppercase;max-width:340px">
+        <div class="small-note" id="wordNote"></div></div>` : ''}
       ${musicOn(q) ? musicHTML : ''}
       ${q.type === 'slide' ? `<div><label class="lbl">Slide text (optional)</label><textarea class="input" id="qBody" rows="3">${esc(q.body || '')}</textarea></div>
         <label class="row small-note" style="gap:6px;opacity:1;font-weight:700;cursor:pointer"><input type="checkbox" id="isRound" ${q.round ? 'checked' : ''}> 🏁 This starts a new round. Scores and who was fastest are only shown at the end of each round (and at the end of the game).</label>
@@ -651,16 +656,16 @@ function renderEdit() {
           <textarea class="input" id="qAnswer" rows="2" placeholder="${q.category === 'lyrics' ? 'never gonna let you down' : q.category === 'artist' ? 'Queen' : q.category === 'song' ? 'Bohemian Rhapsody' : 'The correct answer'}">${esc(q.answer || '')}</textarea>
           <div class="small-note">Players type their answer. Capitals, punctuation and "the" don't matter, and the odd typo is OK (about 1 per 6 letters) — but it has to be mostly right. While hosting you can click any answer to mark it right or wrong.</div></div>` : ''}
       ${q.type !== 'slide' ? `<div class="form-grid">
-        <div><label class="lbl">Time limit (sec${q.type === 'buzzer' ? ', 0 = none' : ''})</label><input class="input" type="number" min="0" max="600" data-num="time" value="${esc(q.time ?? '')}"></div>
+        <div><label class="lbl">Time limit (sec${q.type === 'buzzer' ? ', 0 = none' : q.type === 'wordle' ? ', 240 = 4 min' : ''})</label><input class="input" type="number" min="0" max="600" data-num="time" value="${esc(q.time ?? '')}"></div>
         <div><label class="lbl">Points for correct</label><input class="input" type="number" min="0" data-num="points" value="${esc(q.points ?? DEFAULT_POINTS)}"></div>
         <div><label class="lbl">Speed bonus step</label><input class="input" type="number" min="0" data-num="step" value="${esc(q.step ?? DEFAULT_STEP)}"></div>
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
-      <div class="small-note">Scoring: the fastest correct answer gets points + step × number of players, and each slower correct answer a step less. E.g. 5 players → 150, 140, 130… however many get it right. A buzzer win scores like the fastest answer (${(Number(q.points ?? DEFAULT_POINTS) + 5 * Number(q.step ?? DEFAULT_STEP))} pts with 5 players).</div>` : ''}
+      <div class="small-note">${q.type === 'wordle' ? 'Scoring: players who solve it are ranked by fewest guesses, then speed. The best gets points + step × number of players, each next one a step less. Not solving it scores 0.' : `Scoring: the fastest correct answer gets points + step × number of players, and each slower correct answer a step less. E.g. 5 players → 150, 140, 130… however many get it right. A buzzer win scores like the fastest answer (${(Number(q.points ?? DEFAULT_POINTS) + 5 * Number(q.step ?? DEFAULT_STEP))} pts with 5 players).`}</div>` : ''}
       ${q.type !== 'slide' ? `<div><label class="lbl">💡 Explanation (optional)</label>
         <textarea class="input" id="qExplain" rows="2" placeholder="Why that's the answer…">${esc(q.explain || '')}</textarea>
         <div class="small-note">Shows on its own page after the answer, with the right answer still marked. Tick "Show answer" under the preview to see it.</div></div>` : ''}
-      ${q.type !== 'slide' ? bonusHTML(q) : ''}
+      ${q.type !== 'slide' && q.type !== 'wordle' ? bonusHTML(q) : ''}
       ${musicOn(q) ? '' : musicHTML}
       <div><label class="lbl">Picture (optional)</label>
         <div class="row wrap">
@@ -686,6 +691,8 @@ function renderEdit() {
     }
     if ((t === 'buzzer' || t === 'type') && q.options) fresh.answer = q.options[Number(q.correct) || 0] || '';
     if ((t === 'buzzer' || t === 'type') && q.answer) fresh.answer = t === 'buzzer' ? String(q.answer).split('\n')[0] : q.answer;
+    if (t === 'wordle' && /^[a-z]{3,10}$/i.test(String(q.answer || '').split('\n')[0].trim())) fresh.answer = String(q.answer).split('\n')[0].trim().toUpperCase();
+    if (t === 'wordle' && q.type === 'wordle') fresh.answer = q.answer;
     if (t !== 'slide') Object.assign(keep, { audio: q.audio, youtube: q.youtube, clipStart: q.clipStart, clipLen: q.clipLen, showVideo: q.showVideo, listenFirst: q.listenFirst, bonus: q.bonus, explain: q.explain });
     Object.keys(q).forEach(k => delete q[k]);
     Object.assign(q, fresh, keep);
@@ -697,6 +704,12 @@ function renderEdit() {
   $('#awardOn') && ($('#awardOn').onchange = e => { q.award = e.target.checked ? awardPts() : 0; touch(); renderList(); });
   $('#awardPts') && ($('#awardPts').oninput = () => { if (q.award) { q.award = awardPts(); touch(); } });
   $('#qAnswer') && ($('#qAnswer').oninput = e => { q.answer = e.target.value; touch(); drawPreview(); });
+  const wordNote = () => {
+    const w = wordleWord(q), el = $('#wordNote');
+    if (el) el.textContent = w.length < 3 || w.length > 10 ? '⚠️ Pick a word of 3 to 10 letters' : `${w.length} letters. Players get ${WORDLE_TRIES} guesses on their phones; each guess has to be a real word (your word always counts).`;
+  };
+  $('#qWord') && ($('#qWord').oninput = e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); q.answer = e.target.value; touch(); wordNote(); drawPreview(); });
+  wordNote();
   $('#qExplain') && ($('#qExplain').oninput = e => { q.explain = e.target.value; touch(); drawPreview(); });
   $$('[data-opt]').forEach(inp => inp.oninput = () => { q.options[+inp.dataset.opt] = inp.value; touch(); drawPreview(); });
   $$('[data-cor]').forEach(r => r.onchange = () => { q.correct = +r.dataset.cor; touch(); drawPreview(); });

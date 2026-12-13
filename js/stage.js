@@ -2,7 +2,7 @@
 import { esc } from './util.js';
 
 export const SHAPES = ['▲', '◆', '●', '■'];
-export const TYPE_LABEL = { mc4: 'Multiple Choice', mc2: 'This or That', buzzer: 'Buzzer Round', type: 'Type Answer', slide: 'Slide' };
+export const TYPE_LABEL = { mc4: 'Multiple Choice', mc2: 'This or That', buzzer: 'Buzzer Round', type: 'Type Answer', wordle: 'Wordle', slide: 'Slide' };
 export const CATEGORIES = { lyrics: 'Finish the Lyrics', song: 'Name the Song', artist: 'Name the Artist', custom: 'Type Your Answer' };
 
 export function optionCount(q) {
@@ -18,6 +18,30 @@ export function tagLabel(q) {
 export function acceptedAnswers(q) {
   return String(q.answer || '').split(/\n|\|/).map(s => s.trim()).filter(Boolean);
 }
+
+// ---------- Wordle ----------
+export const WORDLE_TRIES = 6;
+export const wordleWord = q => String(q.answer || '').toUpperCase().replace(/[^A-Z]/g, '');
+// Colours for one guess, like Wordle: g = right place, y = in the word somewhere else, b = not in it.
+// A repeated letter is only marked as many times as it appears in the word.
+export function wordleMark(guess, word) {
+  const r = [...guess].map(() => 'b'), left = {};
+  [...guess].forEach((c, i) => { if (c === word[i]) r[i] = 'g'; else left[word[i]] = (left[word[i]] || 0) + 1; });
+  [...guess].forEach((c, i) => { if (r[i] !== 'g' && left[c]) { r[i] = 'y'; left[c]--; } });
+  return r.join('');
+}
+// Real-word check for guesses: words/<length>.txt, fetched once. null until it has loaded
+// (guesses are accepted meanwhile, and if it can't load at all).
+const wordSets = {};
+export function wordList(n) {
+  if (!wordSets[n]) {
+    wordSets[n] = { set: null };
+    fetch(`words/${n}.txt`).then(r => (r.ok ? r.text() : '')).then(t => { wordSets[n].set = new Set(t.split('\n').filter(Boolean)); }).catch(() => {});
+  }
+  return wordSets[n].set;
+}
+// Coloured squares without letters, so the big screen shows progress without giving guesses away.
+export const wordleMini = rows => `<div class="wd-mini">${rows.map(r => `<div>${[...r].map(c => `<i class="${c}"></i>`).join('')}</div>`).join('')}</div>`;
 
 // opts: { correct, pickersHTML, showAnswer, buzzHTML, footerHTML }
 export function stageHTML(q, opts = {}) {
@@ -38,7 +62,9 @@ export function stageHTML(q, opts = {}) {
   const answerText = q.type === 'type' ? acceptedAnswers(q)[0] : q.answer;
   const extra = (q.type === 'buzzer' || q.type === 'type')
     ? `<div class="buzz-area" style="display:flex;flex-direction:column;align-items:center;gap:2vh;width:100%">${opts.showAnswer && answerText ? `<div class="answer-reveal pop-in">${esc(answerText)}</div>` : ''}${opts.buzzHTML || ''}</div>`
-    : '';
+    : q.type === 'wordle'
+      ? `<div class="wd-word">${[...(wordleWord(q) || '?????')].map((c, i) => `<span class="wd-t ${opts.showAnswer ? 'g flip' : ''}" style="animation-delay:${i * .12}s">${opts.showAnswer ? c : ''}</span>`).join('')}</div>`
+      : '';
   const lyric = q.type === 'type' && q.category === 'lyrics';
   // Per-question layout set in the editor: the label + question text move together (x/y), the
   // picture moves on its own (imgX/imgY); offsets are % of the screen, sizes are %.
@@ -46,7 +72,7 @@ export function stageHTML(q, opts = {}) {
   const zoom = v => v && v !== 100 ? ` style="zoom:${v / 100}"` : '';
   const move = (part, x, y) => `class="q-move" data-move="${part}" style="--mx:${Number(x) || 0};--my:${Number(y) || 0}"`;
   const head = (L.tagHide ? '' : `<div class="q-type-tag pop-in"${zoom(L.tagSize)}>${q.audio || q.youtube ? '🎵 ' : ''}${esc(tagLabel(q))}</div>`)
-    + (L.textHide ? '' : `<div class="q-text pop-in ${lyric ? 'lyric' : ''}"${zoom(L.textSize)}>${esc(q.text || (lyric ? 'Lyrics…' : 'Question text…'))}${lyric && !/(\.\.\.|…)\s*$/.test(q.text || '') ? ' <span class="blank">…</span>' : ''}</div>`);
+    + (L.textHide ? '' : `<div class="q-text pop-in ${lyric ? 'lyric' : ''}"${zoom(L.textSize)}>${esc(q.text || (lyric ? 'Lyrics…' : q.type === 'wordle' ? 'Guess the word!' : 'Question text…'))}${lyric && !/(\.\.\.|…)\s*$/.test(q.text || '') ? ' <span class="blank">…</span>' : ''}</div>`);
   return `<div class="stage">
     ${head ? `<div ${move('head', L.x, L.y)}>${head}</div>` : ''}
     ${q.image ? `<div ${move('img', L.imgX, L.imgY)}><img class="q-image pop-in" src="${esc(q.image)}" alt=""${zoom(L.imgSize)}></div>` : ''}
