@@ -656,7 +656,7 @@ function renderEdit() {
         <div><label class="lbl">Speed bonus step</label><input class="input" type="number" min="0" data-num="step" value="${esc(q.step ?? DEFAULT_STEP)}"></div>
         ${q.type === 'buzzer' ? `<div><label class="lbl">Wrong answer penalty</label><input class="input" type="number" min="0" data-num="penalty" value="${esc(q.penalty ?? 0)}"></div>` : ''}
       </div>
-      <div class="small-note">Scoring: correct answers get points + step × (number of players who got it right − speed rank). E.g. 3 correct → 130, 120, 110. A buzzer win counts as one correct answer (${(Number(q.points ?? DEFAULT_POINTS) + Number(q.step ?? DEFAULT_STEP))} pts).</div>` : ''}
+      <div class="small-note">Scoring: the fastest correct answer gets points + step × number of players, and each slower correct answer a step less. E.g. 5 players → 150, 140, 130… however many get it right. A buzzer win scores like the fastest answer (${(Number(q.points ?? DEFAULT_POINTS) + 5 * Number(q.step ?? DEFAULT_STEP))} pts with 5 players).</div>` : ''}
       ${q.type !== 'slide' ? `<div><label class="lbl">💡 Explanation (optional)</label>
         <textarea class="input" id="qExplain" rows="2" placeholder="Why that's the answer…">${esc(q.explain || '')}</textarea>
         <div class="small-note">Shows on its own page after the answer, with the right answer still marked. Tick "Show answer" under the preview to see it.</div></div>` : ''}

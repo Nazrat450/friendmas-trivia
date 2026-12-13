@@ -461,6 +461,8 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .board-row.r1 { background: var(--yellow); }
 .board-row.r2 { background: #e6e9ff; }
 .board-row.r3 { background: #ffd9b8; }
+.board-row.hide { background: var(--paper); }
+.board-row.hide > :not(.rk) { visibility: hidden; }
 
 /* Podium */
 .podium { display: flex; align-items: flex-end; justify-content: center; gap: 2vw; }

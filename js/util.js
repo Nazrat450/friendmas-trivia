@@ -88,10 +88,12 @@ export function bgSwatchStyle(bg) {
 
 // ---------- Scoring ----------
 // answers: [{ pid, correct: bool, ms }]. Returns map pid -> { points, rank } (rank 1 = fastest correct).
-export function scoreCorrect(answers, base, step) {
+// The fastest correct answer gets base + step × players, each slower correct one a step less.
+export function scoreCorrect(answers, base, step, players) {
   const right = answers.filter(a => a.correct).sort((a, b) => a.ms - b.ms);
+  const top = Math.max(players, answers.length);
   const out = {};
-  right.forEach((a, i) => { out[a.pid] = { points: base + step * (right.length - i), rank: i + 1 }; });
+  right.forEach((a, i) => { out[a.pid] = { points: base + step * (top - i), rank: i + 1 }; });
   return out;
 }
 

@@ -363,6 +363,7 @@ const roundTitle = n => quiz.questions.filter(isRound)[n - 1]?.text?.trim() || '
 
 function startQuestion(i) {
   const q = quiz.questions[i];
+  boardShown = -1;
   clearTimeout(buzzTimer); buzzTimer = null;
   stopSound();
   const time = q.type === 'slide' ? 0 : num(q.time, q.type === 'buzzer' ? 0 : DEFAULT_TIME);
@@ -572,7 +573,7 @@ function revealMC() {
   const { base, step } = pts(q);
   const correct = Number(q.correct) || 0;
   const list = Object.entries(G.q.answers).map(([pid, a]) => ({ pid, ...a, correct: a.choice === correct }));
-  const sc = scoreCorrect(list, base, step);
+  const sc = scoreCorrect(list, base, step, playerList().length);
   const results = {};
   let fastest = null;
   for (const p of playerList()) {
@@ -612,7 +613,7 @@ function rescoreType() {
   const { base, step } = pts(q);
   const r = G.reveal.results;
   const list = Object.entries(r).filter(([, x]) => x.text !== null).map(([pid, x]) => ({ pid, correct: x.correct, ms: x.ms }));
-  const sc = scoreCorrect(list, base, step);
+  const sc = scoreCorrect(list, base, step, playerList().length);
   let fastest = null;
   for (const [pid, x] of Object.entries(r)) {
     const p = G.players[pid];
@@ -672,7 +673,7 @@ function judge(right) {
   if (right) {
     const { base, step } = pts(q);
     // Scores like the fastest correct answer with everyone in the game answering.
-    const gain = base + step * Math.max(1, activePlayers().length);
+    const gain = base + step * Math.max(1, playerList().length);
     if (p) { p.score += gain; p.delta = (p.delta || 0) + gain; }
     b.resolved = 'correct';
     G.reveal = { winner: b.current, results: buzzResults(), correctCount: 1 };
@@ -1362,31 +1363,42 @@ function awardSlide(pid) {
   changed();
 }
 
+// Rows are revealed from last place up, one at a time, then 1st and 2nd together.
+// Once a round's board has been revealed, redrawing it (e.g. after editing points) shows it all at once.
+let boardShown = -1;
 function animateBoard() {
   const board = $('#board');
-  const players = playerList();
   const pts = p => p.delta || 0;
-  const before = players.slice().sort((a, b) => (b.score - pts(b)) - (a.score - pts(a)));
-  const after = players.slice().sort((a, b) => pts(b) - pts(a) || b.score - a.score);
-  const rowHTML = (p, rank, shown) => `<div class="board-row r${rank}" data-pid="${esc(p.pid)}">
-    <span class="rk">${rank}</span><span class="c">${cr(p, { mood: pts(p) > 0 ? 'happy' : '' })}</span>
-    <span class="nm">${esc(p.name)}</span>
-    <span class="tot">Total ${p.score}</span>
-    <span class="sc">${shown}</span></div>`;
-  board.innerHTML = before.map((p, i) => rowHTML(p, i + 1, 0)).join('');
-  setTimeout(() => {
-    if (!board.isConnected) return;
-    const tops = new Map($$('.board-row', board).map(el => [el.dataset.pid, el.getBoundingClientRect()]));
-    board.innerHTML = after.map(p => rowHTML(p, 1 + after.filter(x => pts(x) > pts(p)).length, 0)).join('');
-    $$('.board-row', board).forEach(el => {
-      const was = tops.get(el.dataset.pid), now = el.getBoundingClientRect();
-      el.style.transition = 'none';
-      el.style.transform = `translate(${was.left - now.left}px, ${was.top - now.top}px)`;
-      requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = ''; el.style.transform = ''; }));
-      const p = G.players[el.dataset.pid];
-      countUp(el.querySelector('.sc'), 0, pts(p));
-    });
-  }, 900);
+  const ranked = playerList().sort((a, b) => pts(b) - pts(a) || b.score - a.score);
+  board.innerHTML = ranked.map(p => {
+    const rank = 1 + ranked.filter(x => pts(x) > pts(p)).length;
+    return `<div class="board-row r${rank}" data-pid="${esc(p.pid)}">
+      <span class="rk">${rank}</span><span class="c">${cr(p, { mood: pts(p) > 0 ? 'happy' : '' })}</span>
+      <span class="nm">${esc(p.name)}</span>
+      <span class="tot">Total ${p.score}</span>
+      <span class="sc">${pts(p)}</span></div>`;
+  }).join('');
+  const rows = $$('.board-row', board);
+  if (!rows.length || boardShown === G.qi) return;
+  boardShown = G.qi;
+  rows.forEach(el => el.classList.add('hide'));
+  const steps = rows.slice(2).reverse().map(el => [el]).concat([rows.slice(0, 2)]);
+  let t = 900;
+  steps.forEach((els, i) => {
+    const top = i === steps.length - 1;
+    if (top && i) t += 1200; // a longer pause before the top two
+    setTimeout(() => {
+      if (!board.isConnected) return;
+      for (const el of els) {
+        el.classList.remove('hide');
+        el.classList.add('pop-in');
+        countUp(el.querySelector('.sc'), 0, pts(G.players[el.dataset.pid] || {}));
+      }
+      sfx(top ? 'fanfare' : 'reveal');
+      if (top) confetti(3000);
+    }, t);
+    t += 1400;
+  });
 }
 
 function countUp(el, from, to) {
