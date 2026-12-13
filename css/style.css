@@ -291,6 +291,8 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.35; }
 .host-main > * { transform-origin: center center; flex: none; }
 .host-controls { position: fixed; right: 18px; bottom: 18px; z-index: 10; display: flex; gap: 10px; align-items: center; }
 .host-controls .kbd { color: rgba(255,255,255,.8); font-size: 13px; font-weight: 600; }
+/* Back sits alone in the far bottom-left corner, away from Next, so it isn't hit by accident */
+#backBtn { position: fixed; left: 18px; bottom: 18px; }
 
 /* Lobby */
 .lobby { width: 100%; max-width: 1500px; display: grid; grid-template-columns: minmax(300px, 1fr) 1.6fr; gap: 3vw; align-items: center; }
