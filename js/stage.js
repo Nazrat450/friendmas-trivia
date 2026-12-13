@@ -36,7 +36,7 @@ const wordSets = {};
 export function wordList(n) {
   if (!wordSets[n]) {
     wordSets[n] = { set: null };
-    fetch(`words/${n}.txt`).then(r => (r.ok ? r.text() : '')).then(t => { wordSets[n].set = new Set(t.split('\n').filter(Boolean)); }).catch(() => {});
+    fetch(`words/${n}.txt`).then(r => (r.ok ? r.text() : '')).then(t => { wordSets[n].set = new Set(t.split(/\r?\n/).filter(Boolean)); }).catch(() => {});
   }
   return wordSets[n].set;
 }
