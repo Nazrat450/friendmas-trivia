@@ -79,6 +79,15 @@ export function applyBg(layer, bg, fallback) {
   }
 }
 
+// One colour that matches a background's edges, for whatever shows around it (a phone browser's
+// toolbar area, overscroll).
+const PRESET_EDGE = { party: '#4b1fb3', sunset: '#8a1f6b', ocean: '#1a2a8f', candy: '#a12a9a', lime: '#0f7a5a', fire: '#c0162d', midnight: '#1d1137', festive: '#0f5a36', mint: '#127a8a' };
+export function bgEdgeColor(bg) {
+  if (bg?.kind === 'color' && /^#[0-9a-f]{3,8}$/i.test(bg.value || '')) return bg.value;
+  if (bg?.kind === 'image') return '#1d1137';
+  return PRESET_EDGE[bg?.kind === 'preset' ? bg.value : 'party'] || PRESET_EDGE.party;
+}
+
 export function bgSwatchStyle(bg) {
   if (!bg || !bg.kind || bg.kind === 'preset') return '';
   if (bg.kind === 'color') return `background:${esc(bg.value)}`;

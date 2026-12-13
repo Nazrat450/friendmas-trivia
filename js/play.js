@@ -1,6 +1,6 @@
 import { PEER_PREFIX, NAME_MAX } from './config.js';
 import { Peer } from './net.js';
-import { $, $$, esc, toast, rid, ordinal, keepAwake, applyBg } from './util.js';
+import { $, $$, esc, toast, rid, ordinal, keepAwake, applyBg, bgEdgeColor } from './util.js';
 import { creatureSVG, randomCreature } from './creature.js';
 import { loadSounds, playSound, primeSound } from './sounds.js';
 import { SHAPES, WORDLE_TRIES } from './stage.js';
@@ -200,6 +200,10 @@ function syncBg() {
   if (sig === bgSig) return;
   bgSig = sig;
   applyBg(bgLayer, b);
+  // Match the page colour (and the browser's toolbar tint) behind the background layer.
+  const edge = bgEdgeColor(b);
+  document.documentElement.style.background = document.body.style.background = edge;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', edge);
 }
 
 // Paused: cover the screen (without redrawing it, so a half-typed answer survives).
