@@ -219,7 +219,8 @@ function onState() {
 }
 
 const myPlayer = () => S?.players.find(p => p.pid === pid);
-const showScore = () => ['scores', 'final'].includes(S?.phase);
+// Totals stay secret until the big screen has revealed the final results.
+const showScore = () => S?.phase === 'final' && S.finalShown;
 const topSig = () => { const p = myPlayer(); return p ? JSON.stringify([p.name, showScore() && p.score, p.creature, me.photo.length]) : ''; };
 function topHTML() {
   const p = myPlayer();
@@ -382,6 +383,7 @@ function gameView() {
 
   // The big screen reveals each round's places one by one, so phones don't give them away.
   if (ph === 'scores') return { sig: 'sc' + S.qi, html: `${cr('')}<div class="result-banner meh pop-in">Round over!</div><p class="status-sub">Eyes on the big screen 👀</p>` };
+  if (ph === 'final' && !S.finalShown) return { sig: 'fwait', html: `${cr('')}<h2 class="display status-title">🥁 Final results!</h2><p class="status-sub">Eyes on the big screen 👀</p>` };
   if (ph === 'final') {
     const score = p?.score ?? 0;
     const place = 1 + S.players.filter(x => x.score > score).length;

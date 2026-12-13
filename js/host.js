@@ -1,6 +1,6 @@
 import { MAX_PLAYERS, PEER_PREFIX, DEFAULT_POINTS, DEFAULT_STEP, DEFAULT_TIME, NAME_MAX } from './config.js';
 import { Peer } from './net.js';
-import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confetti, ordinal, syncChildren, renderLogin, keepAwake, answerMatches } from './util.js';
+import { $, $$, esc, toast, genCode, applyBg, bgSwatchStyle, scoreCorrect, confetti, syncChildren, renderLogin, keepAwake, answerMatches } from './util.js';
 import * as store from './store.js';
 import { COLORS } from './creature.js';
 import { loadSounds, soundById, playSound, stopSound, preloadAll, sfx, unlockAudio, setMuted, isMuted } from './sounds.js';
@@ -209,7 +209,7 @@ function publicState(pid) {
   // Phones keep showing their result while the big screen shows the explanation.
   const phase = G.phase === 'explain' ? 'reveal' : G.phase;
   const s = {
-    code: G.code, title: G.title, phase, qi: G.qi, paused: !!G.pausedAt,
+    code: G.code, title: G.title, phase, qi: G.qi, paused: !!G.pausedAt, finalShown: !!G.finalShown,
     qnum: q ? qNumber(G.qi) : 0, qtotal: qTotal(), listenLabel: G.phase === 'listen' && q ? tagLabel(q) : null,
     players: playerList().map(p => ({ pid: p.pid, name: p.name, creature: p.creature, sound: p.sound, score: p.score, delta: p.delta || 0, connected: p.connected })),
     joined: !!G.players[pid], full: playerList().length >= MAX_PLAYERS,
@@ -346,8 +346,7 @@ function primary() {
       break;
     case 'explain': advance(); break;
     case 'scores':
-      // keep this round's points for the final breakdown; the next round counts from here
-      (G.roundPts ||= {})[roundNumber()] = Object.fromEntries(playerList().map(p => [p.pid, p.delta || 0]));
+      // the next round counts from here
       G.roundScored = false;
       G.roundBase = Object.fromEntries(playerList().map(p => [p.pid, p.score]));
       advance();
@@ -375,6 +374,7 @@ const roundTitle = n => quiz.questions.filter(isRound)[n - 1]?.text?.trim() || '
 function startQuestion(i) {
   const q = quiz.questions[i];
   boardShown = -1;
+  G.finalShown = false;
   clearTimeout(buzzTimer); buzzTimer = null;
   stopSound();
   const time = q.type === 'slide' ? 0 : num(q.time, q.type === 'buzzer' ? 0 : DEFAULT_TIME);
@@ -899,7 +899,7 @@ function confirmEnd() {
 
 function playAgain() {
   playerList().forEach(p => { p.score = 0; p.delta = 0; });
-  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null; G.roundBase = null; G.roundScored = false; G.roundPts = {}; G.hist = {}; G.pausedAt = null;
+  G.phase = 'lobby'; G.qi = -1; G.q = null; G.reveal = null; G.roundBase = null; G.roundScored = false; G.hist = {}; G.pausedAt = null; G.finalShown = false;
   changed();
 }
 
@@ -1074,7 +1074,8 @@ function renderScreen() {
     ctrl = `<button class="btn btn-sm btn-green" data-act="next">${last ? 'Final Results ▶' : 'Next Round ▶'}</button>`;
   } else if (ph === 'final') {
     main = finalScreen();
-    ctrl = `<button class="btn btn-sm btn-cyan" id="againBtn">Play Again</button>`;
+    ctrl = `${G.finalShown ? '' : '<button class="btn btn-sm btn-white" id="skipBtn" title="Show all the results now">⏩ Show all</button>'}
+      <button class="btn btn-sm btn-cyan" id="againBtn">Play Again</button>`;
   }
 
   app.innerHTML = `<div class="host">${barHTML()}<div class="host-main">${main}</div>${controlsHTML(ctrl)}</div>`;
@@ -1099,8 +1100,8 @@ function renderScreen() {
   $$('[data-award]').forEach(b => b.onclick = () => awardSlide(b.dataset.award));
   if (ph === 'final') {
     $('#againBtn').onclick = playAgain;
-    sfx('fanfare');
-    confetti(7000);
+    $('#skipBtn') && ($('#skipBtn').onclick = () => finishFinal(true));
+    revealFinal();
   }
 }
 
@@ -1300,29 +1301,64 @@ function playClip(onDone) {
   }, 200);
 }
 
+// The final results build up slowly: everyone from last place up to 4th, one at a time, then
+// 3rd on the podium, then 1st and 2nd together. Phones only show their place once it's all out.
+const rankedByTotal = () => playerList().slice().sort((a, b) => b.score - a.score);
 function finalScreen() {
-  const ranked = playerList().slice().sort((a, b) => b.score - a.score);
+  const ranked = rankedByTotal();
+  const place = p => 1 + ranked.filter(x => x.score > p.score).length;
   const [p1, p2, p3] = ranked;
-  const pod = (p, n) => p ? `<div class="pod p${n} slide-up" style="animation-delay:${(3 - n) * .5}s">
+  const rest = ranked.slice(3);
+  const pod = (p, n) => p ? `<div class="pod p${n} hide" data-pod="${n}">
       <div class="c">${cr(p, { mood: n === 1 ? 'happy' : '' })}</div>
       <div class="nm">${esc(p.name)}</div>
-      <div class="block"><div class="place">${n}</div><div class="pts">${p.score} pts</div></div>
+      <div class="block"><div class="place">${place(p)}</div><div class="pts"><span class="sc" data-to="${p.score}">${p.score}</span> pts</div></div>
     </div>` : '';
-  // Everyone's total, with each round's points side by side when there was more than one round.
-  const rounds = Object.keys(G.roundPts || {}).map(Number).sort((a, b) => a - b).filter((_, i, all) => all.length > 1);
-  const got = (n, p) => G.roundPts[n][p.pid] ?? 0;
-  const best = n => Math.max(...ranked.map(p => got(n, p)));
-  const tableOf = (rows, from) => `<table class="round-table">
-      <tr><th></th>${rounds.map(n => `<th>${n ? `Round ${n}` : 'Warm-up'}</th>`).join('')}<th>Total</th></tr>
-      ${rows.map((p, i) => `<tr><td class="nm">${ordinal(from + i + 1)} ${esc(p.name)}</td>${rounds.map(n => `<td class="${got(n, p) > 0 && got(n, p) === best(n) ? 'best' : ''}">${got(n, p)}</td>`).join('')}<td class="tot">${p.score}</td></tr>`).join('')}
-    </table>`;
-  const half = ranked.length > 10 ? Math.ceil(ranked.length / 2) : ranked.length; // big games: two tables side by side
-  const table = ranked.length ? `<div class="round-tables slide-up" style="animation-delay:1.5s">${tableOf(ranked.slice(0, half), 0)}${half < ranked.length ? tableOf(ranked.slice(half), half) : ''}</div>` : '';
-  return `<div class="stage">
-    <h1 class="display splash-title pop-in" style="font-size:clamp(40px,5vw,100px)">${p1 ? `${esc(p1.name)} Wins!` : 'Game Over'}</h1>
-    <div class="podium">${pod(p2, 2)}${pod(p1, 1)}${pod(p3, 3)}</div>
-    ${table}
+  const rows = rest.map(p => `<div class="board-row hide" data-pid="${esc(p.pid)}">
+      <span class="rk">${place(p)}</span><span class="c">${cr(p)}</span>
+      <span class="nm">${esc(p.name)}</span><span class="sc" data-to="${p.score}">${p.score}</span></div>`).join('');
+  const cols = rest.length > 8 ? 2 : 1;
+  const win = !p1 ? 'Game Over' : p2 && p2.score === p1.score ? "It's a tie!" : `${p1.name} Wins!`;
+  return `<div class="stage final-stage">
+    <h1 class="display splash-title pop-in" id="finalTitle" data-win="${esc(win)}" style="font-size:clamp(40px,5vw,100px)">Final Results</h1>
+    <div class="final-wrap ${rest.length ? 'with-list' : ''}" id="finalWrap">
+      ${rest.length ? `<div class="final-list ${cols > 1 ? 'two' : ''}" style="--rows:${Math.ceil(rest.length / cols)}">${rows}</div>` : ''}
+      <div class="podium">${pod(p2, 2)}${pod(p1, 1)}${pod(p3, 3)}</div>
+    </div>
   </div>`;
+}
+
+let finalTimers = [];
+const showPlace = el => {
+  if (!el.classList.contains('hide')) return;
+  el.classList.remove('hide');
+  el.classList.add('pop-in');
+  const sc = el.querySelector('.sc');
+  if (sc) countUp(sc, 0, Number(sc.dataset.to) || 0);
+};
+function revealFinal() {
+  finalTimers.forEach(clearTimeout);
+  finalTimers = [];
+  if (G.finalShown) return finishFinal(false); // already revealed (e.g. redrawn after editing points)
+  const at = (ms, fn) => finalTimers.push(setTimeout(fn, ms));
+  let t = 1800;
+  for (const el of $$('#finalWrap .board-row').reverse()) { at(t, () => { showPlace(el); sfx('reveal'); }); t += 1700; }
+  const third = $('[data-pod="3"]');
+  if (third) { t += 800; at(t, () => { showPlace(third); sfx('correct'); }); t += 2600; }
+  for (let k = 0; k < 2600; k += 130) at(t + k, () => sfx('tick')); // drumroll before the top two
+  at(t + 2800, () => finishFinal(true));
+}
+function finishFinal(big) {
+  finalTimers.forEach(clearTimeout);
+  finalTimers = [];
+  if (!G || G.phase !== 'final' || !$('#finalWrap')) return;
+  $$('#finalWrap .hide').forEach(showPlace);
+  const title = $('#finalTitle');
+  title.textContent = title.dataset.win;
+  title.classList.remove('pop-in'); void title.offsetWidth; title.classList.add('pop-in');
+  $('#skipBtn')?.remove();
+  if (big) { sfx('fanfare'); confetti(7000); }
+  if (!G.finalShown) { G.finalShown = true; changed(); }
 }
 
 // Live parts of the current screen (no full re-render, so animations keep running).
@@ -1427,8 +1463,8 @@ function updateBuzz(q) {
   }
 }
 
-// The scoreboard ranks this round's points only (delta = points since the round began);
-// the running total sits beside each name.
+// The scoreboard ranks this round's points only (delta = points since the round began).
+// Totals stay hidden until the final results.
 // Slides set to "award points": the host clicks a player to give them the points
 // (click them again to take it back, or someone else to move it).
 function awardHTML(q) {
@@ -1458,13 +1494,12 @@ let boardShown = -1;
 function animateBoard() {
   const board = $('#board');
   const pts = p => p.delta || 0;
-  const ranked = playerList().sort((a, b) => pts(b) - pts(a) || b.score - a.score);
+  const ranked = playerList().sort((a, b) => pts(b) - pts(a));
   board.innerHTML = ranked.map(p => {
     const rank = 1 + ranked.filter(x => pts(x) > pts(p)).length;
     return `<div class="board-row r${rank}" data-pid="${esc(p.pid)}">
       <span class="rk">${rank}</span><span class="c">${cr(p, { mood: pts(p) > 0 ? 'happy' : '' })}</span>
       <span class="nm">${esc(p.name)}</span>
-      <span class="tot">Total ${p.score}</span>
       <span class="sc">${pts(p)}</span></div>`;
   }).join('');
   const rows = $$('.board-row', board);
